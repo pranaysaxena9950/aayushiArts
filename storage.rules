@@ -1,0 +1,24 @@
+rules_version = '2';
+
+// Designs uploaded by customers: designs/{customer}/{random}/{file name}
+// The shop opens them with the link in the order, or in the Firebase console.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Two stars, so that "Delete account" can also list the folders.
+    match /designs/{uid}/{path=**} {
+      allow read, delete: if isMe(uid);
+    }
+    match /designs/{uid}/{folder}/{file} {
+      // The same limits are in DesignFile.kt. A file can't be replaced after it is uploaded.
+      allow create: if isMe(uid)
+        && resource == null
+        && request.resource.size > 0
+        && request.resource.size <= 50 * 1024 * 1024
+        && file.matches('^[A-Za-z0-9_-]+[.](cdr|pdf|ai|eps|psd|svg|png|jpg|jpeg|zip)$');
+    }
+  }
+}

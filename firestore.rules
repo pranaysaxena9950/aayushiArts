@@ -1,0 +1,55 @@
+rules_version = '2';
+
+// Customers can only see and change their own data. Nothing is readable without login.
+// The shop reads orders in the Firebase console, which is not limited by these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function text(value, max) {
+      return value is string && value.size() <= max;
+    }
+    function money(value) {
+      return value is int && value >= 0;
+    }
+
+    match /users/{uid} {
+      function validUser(d) {
+        return d.keys().hasOnly(['name', 'addresses'])
+          && text(d.get('name', ''), 100)
+          && d.get('addresses', []) is list
+          && d.get('addresses', []).size() <= 10;
+      }
+      allow read, delete: if isMe(uid);
+      allow create, update: if isMe(uid) && validUser(request.resource.data);
+    }
+
+    match /orders/{orderId} {
+      function validOrder(d) {
+        return d.keys().hasOnly(['uid', 'productId', 'title', 'sizeText', 'pieces', 'width', 'height',
+              'specs', 'needsDesign', 'courier', 'printingPaise', 'designPaise', 'deliveryPaise',
+              'gstPercent', 'designFiles',
+              'name', 'phone', 'address', 'notes', 'createdAt'])
+          && text(d.productId, 40) && text(d.title, 80) && text(d.sizeText, 80)
+          && d.pieces is int && d.pieces > 0
+          && text(d.width, 20) && text(d.height, 20)
+          && d.specs is list && d.specs.size() <= 10
+          && d.needsDesign is bool && d.courier is bool
+          && money(d.printingPaise) && money(d.designPaise) && money(d.deliveryPaise)
+          && d.gstPercent is int && d.gstPercent >= 0 && d.gstPercent <= 100
+          && d.designFiles is list && d.designFiles.size() <= 5
+          && text(d.name, 100) && d.phone.matches('^[6-9][0-9]{9}$')
+          && text(d.address, 500) && text(d.notes, 1000)
+          && d.createdAt == request.time;
+      }
+      // An order can't be changed after it is placed. Delete is needed for "Delete account".
+      allow read: if isMe(resource.data.uid);
+      // A delete that is sent twice, after the internet was lost for a moment, must not fail.
+      allow delete: if request.auth != null && (resource == null || isMe(resource.data.uid));
+      allow create: if orderId.matches('^AA-[0-9]{6}-[A-Z0-9]{5}$')
+        && isMe(request.resource.data.uid) && validOrder(request.resource.data);
+    }
+  }
+}

@@ -1,0 +1,126 @@
+AAYUSHI ARTS APP - EVENTS
+=========================
+
+Every event starts with aayushiarts_
+Every event carries "page" (where it happened). Some carry "item" (which product or choice).
+Names, phone numbers, addresses, notes, searches and file names are never sent.
+
+
+PAGES (sent when a page opens)
+------------------------------
+aayushiarts_page_splash
+aayushiarts_page_home
+aayushiarts_page_products
+aayushiarts_page_orders
+aayushiarts_page_profile
+aayushiarts_page_options
+aayushiarts_page_details
+aayushiarts_page_review
+aayushiarts_page_ready
+aayushiarts_page_login
+aayushiarts_page_code
+aayushiarts_page_welcome
+aayushiarts_page_edit_profile
+aayushiarts_page_delete
+aayushiarts_page_deleted
+aayushiarts_page_about
+aayushiarts_page_privacy
+aayushiarts_page_order_details
+aayushiarts_page_address
+
+
+CLICKS (sent when something is tapped)
+--------------------------------------
+
+Moving around
+aayushiarts_click_back
+aayushiarts_click_phone_back
+aayushiarts_click_tab_home
+aayushiarts_click_tab_products
+aayushiarts_click_tab_orders
+aayushiarts_click_tab_profile
+aayushiarts_click_back_to_home
+
+
+Home and products
+aayushiarts_click_home_slide
+aayushiarts_click_home_product
+aayushiarts_click_more_products
+aayushiarts_click_product
+aayushiarts_click_see_all_products
+aayushiarts_click_clear_search
+aayushiarts_click_ask_on_whatsapp
+aayushiarts_click_help
+
+
+Ordering
+aayushiarts_click_quantity
+aayushiarts_click_option
+aayushiarts_click_design
+aayushiarts_click_upload_design
+aayushiarts_click_remove_design
+aayushiarts_click_delivery
+aayushiarts_click_price_details
+aayushiarts_click_log_in_to_see_price
+aayushiarts_click_continue
+aayushiarts_click_saved_address
+aayushiarts_click_review_order
+aayushiarts_click_change_options
+aayushiarts_click_change_details
+aayushiarts_click_place_order
+aayushiarts_click_open_whatsapp
+aayushiarts_click_get_whatsapp
+
+
+My orders
+aayushiarts_click_my_orders
+aayushiarts_click_order
+aayushiarts_click_send_order_again
+aayushiarts_click_order_again
+
+
+Logging in
+aayushiarts_click_log_in
+aayushiarts_click_send_code
+aayushiarts_click_send_new_code
+aayushiarts_click_confirm_log_in
+aayushiarts_click_confirm_new_number
+aayushiarts_click_change_number
+aayushiarts_click_save_name
+aayushiarts_click_skip_name
+
+
+Profile
+aayushiarts_click_add_details
+aayushiarts_click_edit_details
+aayushiarts_click_save_details
+aayushiarts_click_add_address
+aayushiarts_click_edit_address
+aayushiarts_click_address_label
+aayushiarts_click_save_address
+aayushiarts_click_delete_address
+aayushiarts_click_about
+aayushiarts_click_privacy
+aayushiarts_click_log_out
+aayushiarts_click_delete_account
+aayushiarts_click_delete_send_code
+aayushiarts_click_confirm_delete
+aayushiarts_click_keep_account
+
+
+HOW TO SEE THEM
+---------------
+1. Open console.firebase.google.com and choose the project aayushi-arts.
+2. Gear icon > Project settings > Integrations > Google Analytics.
+   If it says Enable, click it and follow the steps.
+   If it asks you to download google-services.json again, replace the one in the app folder.
+3. Open Analytics > Events. New events can take up to 24 hours to show.
+4. To see "page" and "item" in reports, add both in Google Analytics:
+   Admin > Custom definitions > Create custom dimension (scope: Event).
+
+
+NEW VERSION
+-----------
+Open app\build.gradle.kts and change these two lines before each Google Play upload:
+versionCode = 1        add 1 every time (2, 3, 4...)
+versionName = "1.0"    what customers see (1.1, 1.2...)

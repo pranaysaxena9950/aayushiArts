@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "182966850210",
+    "project_id": "aayushi-arts",
+    "storage_bucket": "aayushi-arts.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:182966850210:android:f042bba7d2bf1f60367dfb",
+        "android_client_info": {
+          "package_name": "com.aayushiarts"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBEr8q5buxoEXM8lR2lwzlHfblCFAs8kaU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

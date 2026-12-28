@@ -1,0 +1,90 @@
+FIREBASE SETUP FOR AAYUSHI ARTS
+===============================
+
+Do these steps in order. Button names in Firebase may differ slightly.
+Use a Google account that the shop will always own.
+
+
+STEP 1. CREATE THE PROJECT
+--------------------------
+[ ] Open https://console.firebase.google.com
+[ ] Create a project called: Aayushi Arts
+[ ] Google Analytics: turn it on. The app sends its events there (see EVENTS.txt).
+
+
+STEP 2. ADD THE ANDROID APP
+---------------------------
+[ ] On the project page, click the Android icon.
+[ ] Package name (must match exactly):
+
+com.aayushiarts
+
+[ ] Click "Register app".
+[ ] Skip the download and the remaining steps for now.
+[ ] Open Project settings (gear icon) > Your apps > Add fingerprint.
+[ ] Add this one (SHA-1):
+
+AD:68:DB:F6:BB:A0:22:F7:31:24:27:0A:71:1C:2C:77:62:9A:99:3E
+
+[ ] Then add this one (SHA-256):
+
+C9:08:5D:7E:CF:33:D8:C3:22:83:75:8A:14:E2:E1:ED:52:16:37:E6:50:A9:A1:CD:AA:B1:64:42:9F:22:08:F5
+
+These let test builds from this computer use SMS login.
+The Google Play version will need its own fingerprints later.
+
+
+STEP 3. TURN ON THE PAID PLAN
+-----------------------------
+[ ] Click "Upgrade", choose "Blaze", and add your billing details.
+[ ] Set a budget alert, for example Rs 500 a month.
+    It only emails you. It does NOT stop the charges.
+
+
+STEP 4. TURN ON PHONE LOGIN
+---------------------------
+[ ] Open Authentication > Get started > Sign-in method > Phone > Enable.
+[ ] In the same place, find "Phone numbers for testing".
+    Add +91 9999999999 with a 6-digit code of your choice.
+    This lets you test without paying for SMS.
+[ ] Open Settings > SMS region policy, and allow India only.
+    This helps prevent SMS fraud from other countries.
+
+
+STEP 5. CREATE THE DATABASE
+---------------------------
+[ ] Open Firestore Database > Create database.
+[ ] If asked, choose "Standard" edition and keep the name (default).
+[ ] Location: asia-south1 (Mumbai). You can't change this later.
+[ ] Choose "production mode", not test mode.
+[ ] Open the "Rules" tab and delete what is there.
+[ ] Open this file in Notepad, copy everything, and paste it there:
+
+C:\Users\prana\AndroidStudioProjects\AayushiArts\firestore.rules
+
+[ ] Click "Publish".
+
+
+STEP 6. DOWNLOAD THE SETTINGS FILE
+----------------------------------
+[ ] Go back to Project settings > Your apps.
+[ ] Download google-services.json
+[ ] Put it in this folder:
+
+C:\Users\prana\AndroidStudioProjects\AayushiArts\app
+
+[ ] Check that the name is exactly google-services.json
+    and not "google-services (1).json".
+
+
+KEEP PRIVATE
+------------
+Never share your Google password, card details or any SMS code,
+not even with Claude. They are not needed.
+
+
+WHEN YOU ARE DONE
+-----------------
+Tell Claude the file is in place, or which step you are stuck on.
+Next: check the file, rebuild the app, and test login with the
+test number first, then with a real SMS.

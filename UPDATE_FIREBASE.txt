@@ -1,0 +1,46 @@
+AAYUSHI ARTS - WHAT TO UPDATE IN FIREBASE
+=========================================
+
+PART 1. DO THIS NOW (free, 2 minutes)
+-------------------------------------
+Orders now also save GST and the uploaded designs.
+Until you do this, the new app can't save any order.
+
+[ ] Open https://console.firebase.google.com and choose aayushi-arts.
+[ ] Open Firestore Database > Rules.
+[ ] Delete everything there.
+[ ] Open this file in Notepad, copy everything, and paste it there:
+
+C:\Users\prana\AndroidStudioProjects\AayushiArts\firestore.rules
+
+[ ] Click "Publish".
+
+
+PART 2. AFTER YOU TURN ON THE BLAZE PLAN
+----------------------------------------
+Uploading a design works only after this.
+Until then the app says the upload did not work, and the
+customer can still order and send the design on WhatsApp.
+
+[ ] Open Storage > Get started.
+[ ] Location: choose Mumbai (asia-south1) if it is offered.
+    You can't change this later.
+[ ] Choose "production mode".
+[ ] Open the "Rules" tab and delete everything there.
+[ ] Open this file in Notepad, copy everything, and paste it there:
+
+C:\Users\prana\AndroidStudioProjects\AayushiArts\storage.rules
+
+[ ] Click "Publish".
+[ ] Tell Claude, so the upload can be tested on the real project.
+
+
+WHERE TO CHANGE GST
+-------------------
+Open this file:
+
+C:\Users\prana\AndroidStudioProjects\AayushiArts\app\src\main\java\com\aayushiarts\data\Catalog.kt
+
+GST_PERCENT = 18     used for all products. 0 removes GST from the app.
+If one product needs another rate, tell Claude which one.
+Ask your accountant for the right rate of each product.

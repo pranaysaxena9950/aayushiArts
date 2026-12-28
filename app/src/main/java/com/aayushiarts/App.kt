@@ -1,5 +1,7 @@
 package com.aayushiarts
 
+import com.aayushiarts.ui.PaymentResultScreen
+import com.aayushiarts.data.OrderStatus
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -72,6 +74,14 @@ import com.aayushiarts.ui.theme.Mist
 import com.aayushiarts.ui.theme.Paper
 import com.aayushiarts.ui.theme.Surface
 import com.aayushiarts.ui.theme.TextDark
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.airbnb.lottie.compose.LottieConstants
+import com.aayushiarts.ui.theme.Muted
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.rememberLottieComposition
@@ -86,6 +96,12 @@ fun App(vm: AppViewModel = viewModel()) {
     val context = LocalContext.current
     val splashDone by vm.splashDone.collectAsState()
 
+    vm.toPay?.let { order ->
+        LaunchedEffect(order) {
+            vm.paymentOpened()
+            Payment.open(context as MainActivity, order)
+        }
+    }
     LaunchedEffect(vm.notice) {
         vm.notice?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         vm.notice = null
@@ -94,6 +110,7 @@ fun App(vm: AppViewModel = viewModel()) {
         AnimatedContent(splashDone, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "splash") {
             if (it) Screens(vm) else Splash(vm::splashFinished)
         }
+        AnimatedVisibility(vm.confirming, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) { PlacingOrder() }
     }
 }
 
@@ -128,6 +145,28 @@ private fun Splash(onDone: () -> Unit) {
             "Printing for your shop, office and wedding", Modifier.enter(6),
             style = AppType.body, color = Mist, textAlign = TextAlign.Center,
         )
+    }
+}
+
+/** Covers everything after the payment, until the shop has the order. */
+@Composable
+private fun PlacingOrder() {
+    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.placing_order))
+    LaunchedEffect(Unit) { Events.page("placing_order") }
+    Column(
+        // Takes all taps, so nothing below it can be pressed.
+        Modifier.fillMaxSize().background(Paper).pointerInput(Unit) { detectTapGestures { } }.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        LottieAnimation(
+            composition, Modifier.width(260.dp).aspectRatio(300f / 260f), iterations = LottieConstants.IterateForever,
+        )
+        Text(
+            "Placing your order…", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = AppType.title, textAlign = TextAlign.Center,
+        )
+        Text("Please keep the app open.", style = AppType.body, color = Muted, textAlign = TextAlign.Center)
     }
 }
 
@@ -219,19 +258,34 @@ private fun Screen(route: String, vm: AppViewModel) {
             DetailsScreen(it, profile?.addresses.orEmpty(), vm::editDraft, vm::back) { vm.go(Route.REVIEW) }
         }
         Route.REVIEW -> vm.draft?.let {
-            ReviewScreen(it, vm.uploading, vm::back, { vm.go(Route.OPTIONS) }, { vm.go(Route.DETAILS) }) {
-                val order = vm.placeOrder()
-                if (order != null && WhatsApp.isInstalled(context)) WhatsApp.send(context, order.message())
-            }
+            ReviewScreen(
+                it, vm.placing, vm::editDraft, vm::back, { vm.go(Route.OPTIONS) }, { vm.go(Route.DETAILS) }, vm::placeOrder,
+            )
         }
         Route.READY -> {
             val id by vm.lastOrderId.collectAsState()
             ReadyScreen(
-                id, WhatsApp.isInstalled(context), vm.order(id)?.designFiles.orEmpty().isNotEmpty(),
-                onWhatsApp = { WhatsApp.send(context, vm.order(id)?.message() ?: HELLO) },
+                id, vm.placedOrder?.takeIf { it.id == id } ?: (orders as? OrdersState.Loaded)?.orders?.find { it.id == id },
                 onOrders = { vm.tab(Route.ORDERS) },
                 onHome = { vm.tab(Route.HOME) },
             )
+        }
+        Route.PAYMENT_FAILED, Route.PAYMENT_PENDING -> {
+            val id by vm.resultOrder.collectAsState()
+            val result by vm.result.collectAsState()
+            val paymentId by vm.resultPayment.collectAsState()
+            val listed = (orders as? OrdersState.Loaded)?.orders?.find { it.id == id }
+            // While saving, the phone already shows the order as paid, but the shop does not have it yet.
+            val settled = listed?.takeIf { it.status != OrderStatus.UNPAID && it.status != OrderStatus.CANCELLED && result != PaymentResult.SAVING }
+            LaunchedEffect(settled) { settled?.let(vm::paymentSettled) }
+            (vm.placedOrder?.takeIf { it.id == id } ?: listed)?.let { order ->
+                PaymentResultScreen(
+                    result, order, paymentId, vm.placing, vm::back,
+                    onPay = { vm.pay(listed ?: order, it) },
+                    onOrder = vm::back,
+                    onHome = { vm.tab(Route.HOME) },
+                )
+            }
         }
         Route.LOGIN -> LoginScreen(
             vm.busy, vm.error, vm::back,
@@ -266,9 +320,16 @@ private fun Screen(route: String, vm: AppViewModel) {
         Route.ABOUT -> AboutScreen(vm::back)
         Route.PRIVACY -> PrivacyScreen(vm::back)
         else -> {
-            Route.orderId(route)?.let(vm::order)?.let { order ->
+            // A new order takes a moment to come back from the server.
+            val order = Route.orderId(route)?.let { id ->
+                (orders as? OrdersState.Loaded)?.orders?.find { it.id == id } ?: vm.placedOrder?.takeIf { it.id == id }
+            }
+            if (order != null) {
                 OrderDetailsScreen(
-                    order, vm::back, { WhatsApp.send(context, order.message()) }, { vm.orderAgain(order) },
+                    order, order.id in vm.mayBePaid, vm.cancelling, vm.placing, vm::back,
+                    onPay = { vm.pay(order, it) },
+                    onAgain = { vm.orderAgain(order) },
+                    onCancel = { vm.cancelOrder(order) },
                 )
             }
             Route.addressIndex(route)?.let { i ->

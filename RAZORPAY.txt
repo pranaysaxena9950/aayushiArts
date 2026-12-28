@@ -1,0 +1,74 @@
+AAYUSHI ARTS - RAZORPAY
+=======================
+
+PART 1. TEST KEY
+----------------
+DONE on 28 December: steps 1 to 5. The test Key ID is in the app.
+STILL TO DO: step 6.
+
+[x] 1. Open https://dashboard.razorpay.com and log in, or sign up.
+[x] 2. Switch to TEST MODE (the switch is at the top of the page).
+[x] 3. Open Account & Settings > API keys > Generate test key.
+[x] 4. You get two values:
+         Key ID       starts with rzp_test_   this one goes in the app
+         Key secret   NEVER put it in the app and never send it to anyone,
+                      also not to Claude. Keep it in a safe place.
+[x] 5. Open this file:
+       C:\Users\prana\AndroidStudioProjects\AayushiArts\gradle.properties
+       At the end, paste the Key ID after the = sign, without spaces:
+       RAZORPAY_KEY_ID=rzp_test_...
+       Or send only the Key ID to Claude.
+[ ] 6. Publish the new database rules: Part 1 of UPDATE_FIREBASE.txt.
+[ ] 7. Your key secret was sent in the chat. Make a new test key pair
+       (Account & Settings > API keys > Regenerate), keep the new secret
+       to yourself, and put only the new Key ID in gradle.properties.
+
+
+PART 2. HOW TO PAY IN A TEST
+----------------------------
+No real money is used.
+The app offers UPI, cards and net banking.
+   Net banking   choose any bank, then press Success or Failure
+   Visa card     4100 2800 0000 1007, any future date, any CVV
+   UPI           Razorpay shows UPI only when the phone has a UPI app that
+                 is set up with a bank account (Google Pay, PhonePe,
+                 Paytm...). Without one, only cards are shown.
+
+
+UPI WITHOUT A UPI APP
+---------------------
+Typing a UPI ID is not possible any more. NPCI, which runs UPI, stopped it on
+28 February 2026 for almost all shops, on Android too. No payment company can
+turn it on for you.
+
+What Razorpay can offer instead is a QR code, which the customer scans with
+another phone. Razorpay has to turn it on for your account:
+
+[ ] Open https://razorpay.com/support/#request (or write to
+    support@razorpay.com) and send this:
+
+    I use the Android Standard Checkout SDK (com.razorpay:checkout 1.6.41)
+    with a test key. My checkout shows only cards, and no UPI, on a phone
+    without a working UPI app. I asked for the flows collect, intent and qr
+    in config.display, but UPI still does not show.
+    1. Is UPI Collect (typing a UPI ID) allowed for my account? If yes,
+       please enable it.
+    2. Is UPI Intent active for my account, and does it show in test mode?
+    3. Please enable UPI QR code. Does it work in the Android SDK and in
+       test mode?
+
+
+PART 3. BEFORE REAL PAYMENTS
+----------------------------
+Do not switch to a live key yet. Razorpay needs a small server program that
+creates each payment with your secret key and checks it afterwards.
+Without it Razorpay REFUNDS every real payment by itself.
+Until it is ready, the app refuses to be built for Google Play.
+
+[ ] 1. Razorpay: finish KYC and activate your account.
+[ ] 2. Firebase: turn on the Blaze plan.
+[ ] 3. Claude builds the server program (Firebase Cloud Functions).
+[ ] 4. You save the secret key in Firebase. Claude gives you the steps.
+[ ] 5. Replace the test key with the live key (rzp_live_...).
+[ ] 6. Put your REAL PRICES in the app. The prices now are only samples, and
+       customers will pay exactly what the app shows.

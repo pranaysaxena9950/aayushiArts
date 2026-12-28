@@ -34,5 +34,8 @@ object Validation {
     }
 
     fun phone(value: String) = Regex("[6-9]\\d{9}").matches(value)
+    /** The same check is in firestore.rules. */
+    fun email(value: String) =
+        value.length <= 100 && Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+").matches(value)
     fun pinCode(value: String) = Regex("[1-9]\\d{5}").matches(value)
 }

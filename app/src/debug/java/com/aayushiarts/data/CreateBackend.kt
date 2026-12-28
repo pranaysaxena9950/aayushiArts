@@ -10,8 +10,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
 
-/** The computer that runs the Android emulator, as seen from inside it. */
-private const val HOST = "10.0.2.2"
+/** This computer. Works on a phone or Android emulator after: adb reverse tcp:9099 tcp:9099 (also for 8080 and 9199). */
+private const val HOST = "127.0.0.1"
 
 fun createBackend(context: Context): Backend = when {
     BuildConfig.FIREBASE_EMULATOR -> {

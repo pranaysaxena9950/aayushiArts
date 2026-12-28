@@ -10,8 +10,8 @@ object ShopInfo {
     /** Country code + number, digits only, e.g. "919876543210". Blank = customer picks the chat. */
     const val WHATSAPP_NUMBER = ""
 
-    /** While true, the app tells customers that prices are only estimates. */
-    const val SAMPLE_RATES = true
+    /** Part of the total that is paid online for cash on delivery. The same number is in firestore.rules. */
+    const val COD_ADVANCE_PERCENT = 30
 
     /** GST added to every order. 0 = no GST line. A product can have its own rate, see [Product.gstPercent]. */
     const val GST_PERCENT = 18

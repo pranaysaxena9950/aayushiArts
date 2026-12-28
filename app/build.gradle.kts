@@ -19,8 +19,12 @@ android {
         minSdk = 28
         targetSdk = 34
         // For every upload to Google Play: versionCode goes up by 1, versionName is what customers see.
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0"
+
+        // The key ID from the Razorpay dashboard, set in gradle.properties. Never put the key secret in the app.
+        val razorpayKey = providers.gradleProperty("RAZORPAY_KEY_ID").getOrElse("").trim()
+        buildConfigField("String", "RAZORPAY_KEY_ID", "String.valueOf(\"$razorpayKey\")")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -65,12 +69,14 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.lottie.compose)
+    implementation(libs.razorpay.checkout)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.storage)
     implementation(libs.kotlinx.coroutines.play.services)
+    testImplementation("org.json:json:20240303") // Android only has an empty copy for tests.
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -85,4 +91,11 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst {
         check(ready) { "Add app/google-services.json from the Firebase console before a release build." }
     }
+}
+
+
+// Real payments need a server that creates a Razorpay order and checks each payment.
+// Razorpay refunds payments without it, so nothing may go to Google Play until that is built.
+tasks.matching { it.name in setOf("assembleRelease", "bundleRelease", "packageRelease") }.configureEach {
+    doFirst { error("Payments are for testing only. Build the Razorpay server part before a release build.") }
 }

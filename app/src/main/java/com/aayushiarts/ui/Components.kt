@@ -58,6 +58,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -249,7 +252,8 @@ fun Art(@DrawableRes id: Int, width: Dp, modifier: Modifier = Modifier) =
     Image(painterResource(id), null, modifier.width(width).aspectRatio(4f / 3f))
 
 enum class ButtonKind(val background: Color, val content: Color) {
-    PRIMARY(Fill, Surface), WHATSAPP(WhatsAppGreen, Surface), SECONDARY(Surface, Ink), DANGER(ErrorRed, Surface)
+    PRIMARY(Fill, Surface), WHATSAPP(WhatsAppGreen, Surface), SECONDARY(Surface, Ink), DANGER(ErrorRed, Surface),
+    DANGER_LIGHT(Surface, ErrorRed)
 }
 
 @Composable
@@ -270,7 +274,10 @@ fun BigButton(
             .then(if (busy) Modifier.semantics { contentDescription = "Please wait" } else Modifier),
         enabled = enabled && !busy,
         shape = RoundedCornerShape(16.dp),
-        border = if (kind == ButtonKind.SECONDARY) BorderStroke(1.dp, if (enabled) Ink else Line) else null,
+        border = when (kind) {
+            ButtonKind.SECONDARY, ButtonKind.DANGER_LIGHT -> BorderStroke(1.dp, if (enabled) kind.content else Line)
+            else -> null
+        },
         colors = ButtonDefaults.buttonColors(
             containerColor = kind.background,
             contentColor = kind.content,
@@ -322,8 +329,8 @@ fun TextLink(label: String, click: Click, onClick: () -> Unit, modifier: Modifie
 }
 
 @Composable
-fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+fun Section(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
         Text(title, Modifier.semantics { heading() }, style = AppType.heading)
         content()
     }
@@ -462,6 +469,18 @@ fun PhoneField(value: String, onChange: (String) -> Unit, last: Boolean = false)
     keyboard = KeyboardType.Phone, maxLength = 10, last = last,
 )
 
+/** Says what is wrong only after leaving the field, not while typing. */
+@Composable
+fun EmailField(value: String, onChange: (String) -> Unit) {
+    var typing by remember { mutableStateOf(false) }
+    Field(
+        "Email", value, onChange, Modifier.onFocusChanged { typing = it.hasFocus },
+        hint = "We send your design here",
+        error = if (!typing && value.isNotBlank() && !Validation.email(value.trim())) "Check the email address" else null,
+        keyboard = KeyboardType.Email, maxLength = 100,
+    )
+}
+
 @Composable
 fun PinField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) = Field(
     "PIN code", value, onChange, modifier,
@@ -524,9 +543,6 @@ fun PriceRows(quote: Quote) {
     }
     HorizontalDivider(color = Line)
     ValueRow("Total", rupees(quote.total), strong = true)
-    if (ShopInfo.SAMPLE_RATES) {
-        Text("Estimate only. We confirm the final price.", style = AppType.small, color = Muted)
-    }
 }
 
 /** Picture, title, one line of details and a link-coloured line. */
@@ -539,6 +555,7 @@ fun ProductRow(
     click: Click,
     productId: String,
     modifier: Modifier = Modifier,
+    tag: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
     Row(
@@ -554,6 +571,7 @@ fun ProductRow(
             Text(title, style = AppType.heading)
             Text(details, style = AppType.small, color = Muted)
             if (action != null) Text(action, style = AppType.smallStrong, color = Ink)
+            tag()
         }
         AppIcon(R.drawable.ic_next, Muted, 20.dp)
     }

@@ -94,9 +94,9 @@ fun OrdersScreen(
                 BigButton("See products", Click.SEE_ALL_PRODUCTS, onProducts)
             }
         state is OrdersState.Loaded -> {
-            Note("An order is confirmed only after we reply on WhatsApp.", R.drawable.ic_chat)
+            Note("We email you the design to approve. The status here changes by itself.", R.drawable.ic_orders)
             state.orders.forEach { order ->
-                ProductRow(lookOf(order.productId), order.title, order.sizeText, rupees(order.quote.total), Click.ORDER, order.productId) { onOrder(order) }
+                ProductRow(lookOf(order.productId), order.title, order.sizeText, rupees(order.quote.total), Click.ORDER, order.productId, tag = { StatusTag(order) }) { onOrder(order) }
             }
         }
     }
@@ -479,7 +479,7 @@ fun DeleteScreen(phone: String, busy: Boolean, error: String?, onBack: () -> Uni
         BigMessage("Delete your account?", "This is permanent. We cannot bring your account back.")
         InfoCard {
             Text("What we delete", style = AppType.heading)
-            Item("Your name and mobile number", R.drawable.ic_delete)
+            Item("Your name, mobile number and email", R.drawable.ic_delete)
             Item("Your saved addresses", R.drawable.ic_delete)
             Item("Your order list in this app", R.drawable.ic_delete)
             Item("The designs you uploaded", R.drawable.ic_delete)
@@ -487,7 +487,7 @@ fun DeleteScreen(phone: String, busy: Boolean, error: String?, onBack: () -> Uni
         InfoCard {
             Text("Good to know", style = AppType.heading)
             Item(
-                "Orders you already placed will still be printed. To cancel one, message us on WhatsApp first.",
+                "Orders you already placed will still be printed. To cancel one, do it in My orders first.",
                 R.drawable.ic_note,
             )
             Item("We may keep bills that the law asks us to keep.", R.drawable.ic_note)
@@ -531,17 +531,19 @@ fun AboutScreen(onBack: () -> Unit) = Page("About Aayushi Arts", onBack, footer 
 @Composable
 fun PrivacyScreen(onBack: () -> Unit) = Page("Privacy policy", onBack) {
     for ((title, text) in listOf(
-        "What we save" to "Your mobile number, name, delivery addresses, orders and the designs you upload.",
+        "What we save" to "Your mobile number, name, email, delivery addresses, orders and the designs you upload.",
         "How you use the app" to "We count which pages are opened and which buttons are tapped, with Google Analytics. " +
-            "Your name, mobile number, address and anything you type are never part of this count. It helps us make " +
+            "Your name, mobile number, email, address and anything you type are never part of this count. It helps us make " +
             "the app better, and is not used for ads.",
-        "Why we save it" to "To log you in, print and deliver your orders, and show you your past orders.",
+        "Why we save it" to "To log you in, send you designs to approve, print and deliver your orders, and show you your past orders.",
         "Where it is kept" to "In Google Firebase, which also sends the login code by SMS. Google uses your mobile " +
-            "number to stop spam and misuse of the login. Order messages go through WhatsApp, with a link to your " +
-            "designs. Anyone who has that link can open them.",
+            "number to stop spam and misuse of the login. Every design you upload has its " +
+            "own link. Anyone who has that link can open it.",
+        "Payments" to "Razorpay takes the payment. It gets your name, mobile number, email and the amount. Your card, UPI " +
+            "and bank details go only to Razorpay, and we never see them. We keep the payment number with your order.",
         "Who can see it" to "Only you and Aayushi Arts. We share your name, mobile number and address with the " +
             "courier that delivers your order. We do not sell your details.",
-        "Delete your details" to "Open Profile and choose Delete account. This removes your login, name, addresses, " +
+        "Delete your details" to "Open Profile and choose Delete account. This removes your login, name, email, addresses, " +
             "order list and uploaded designs. We may keep bills that the law asks us to keep, and WhatsApp chats stay in WhatsApp.",
         "Questions" to "Message us from Help on WhatsApp in your profile.",
     )) {

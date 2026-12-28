@@ -1,38 +1,185 @@
-AAYUSHI ARTS - WHAT TO UPDATE IN FIREBASE
-=========================================
+AAYUSHI ARTS - RULES TO PUBLISH IN FIREBASE
+===========================================
 
-PART 1. DO THIS NOW (free, 2 minutes)
--------------------------------------
-Orders now also save GST and the uploaded designs.
-Until you do this, the new app can't save any order.
+There are 2 sets of rules:
 
-[ ] Open https://console.firebase.google.com and choose aayushi-arts.
-[ ] Open Firestore Database > Rules.
-[ ] Delete everything there.
-[ ] Open this file in Notepad, copy everything, and paste it there:
+PART 1. Database rules (Firestore)    publish NOW, free
+PART 2. File rules (Storage)          publish LATER, after the Blaze plan is on
 
-C:\Users\prana\AndroidStudioProjects\AayushiArts\firestore.rules
-
-[ ] Click "Publish".
+Do not mix them up. Each one has its own page in Firebase.
 
 
-PART 2. AFTER YOU TURN ON THE BLAZE PLAN
-----------------------------------------
-Uploading a design works only after this.
-Until then the app says the upload did not work, and the
-customer can still order and send the design on WhatsApp.
+PART 1. DATABASE RULES - DO THIS NOW
+------------------------------------
+Until you do this, the new app can't save or cancel any order.
+Do it even if you published rules before. They changed again on 28 December:
+each order now also has the payment.
 
-[ ] Open Storage > Get started.
-[ ] Location: choose Mumbai (asia-south1) if it is offered.
-    You can't change this later.
-[ ] Choose "production mode".
-[ ] Open the "Rules" tab and delete everything there.
-[ ] Open this file in Notepad, copy everything, and paste it there:
+[ ] 1. Open https://console.firebase.google.com on the computer.
+[ ] 2. Click the project aayushi-arts.
+[ ] 3. In the menu on the left, open Firestore Database.
+       (It may be inside "Build".)
+[ ] 4. Click the "Rules" tab at the top.
+[ ] 5. Click inside the box with the rules.
+       Press Ctrl + A, then Delete. The box must be empty.
+[ ] 6. Copy the rules below. Do not copy the ===== lines.
+[ ] 7. Click in the empty box and press Ctrl + V.
+[ ] 8. Click "Publish".
+[ ] 9. If you see a red error, do not publish. Delete all and paste again.
 
-C:\Users\prana\AndroidStudioProjects\AayushiArts\storage.rules
+======================================================================
+COPY FROM THE NEXT LINE
+======================================================================
+rules_version = '2';
 
-[ ] Click "Publish".
-[ ] Tell Claude, so the upload can be tested on the real project.
+// Customers can only see and change their own data. Nothing is readable without login.
+// The shop reads orders in the Firebase console, which is not limited by these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function text(value, max) {
+      return value is string && value.size() <= max;
+    }
+    function money(value) {
+      return value is int && value >= 0;
+    }
+
+    match /users/{uid} {
+      function validUser(d) {
+        return d.keys().hasOnly(['name', 'addresses'])
+          && text(d.get('name', ''), 100)
+          && d.get('addresses', []) is list
+          && d.get('addresses', []).size() <= 10;
+      }
+      allow read, delete: if isMe(uid);
+      allow create, update: if isMe(uid) && validUser(request.resource.data);
+    }
+
+    match /orders/{orderId} {
+      function validOrder(d) {
+        return d.keys().hasOnly(['uid', 'productId', 'title', 'sizeText', 'pieces', 'width', 'height',
+              'specs', 'needsDesign', 'courier', 'printingPaise', 'designPaise', 'deliveryPaise',
+              'gstPercent', 'designFiles',
+              'name', 'phone', 'email', 'address', 'notes', 'createdAt', 'status', 'payMethod', 'payNowPaise'])
+          && d.status == 'unpaid' && validPayment(d)
+          && text(d.productId, 40) && text(d.title, 80) && text(d.sizeText, 80)
+          && d.pieces is int && d.pieces > 0
+          && text(d.width, 20) && text(d.height, 20)
+          && d.specs is list && d.specs.size() <= 10
+          && d.needsDesign is bool && d.courier is bool
+          && money(d.printingPaise) && money(d.designPaise) && money(d.deliveryPaise)
+          && d.gstPercent is int && d.gstPercent >= 0 && d.gstPercent <= 100
+          && d.designFiles is list && d.designFiles.size() <= 5
+          && text(d.name, 100) && d.phone.matches('^[6-9][0-9]{9}$')
+          && text(d.email, 100) && d.email.matches('^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$')
+          && text(d.address, 500) && text(d.notes, 1000)
+          && d.createdAt == request.time;
+      }
+      // Pay everything now, or 30% now and the rest on delivery. Checked without GST, so it is a lower limit.
+      function validPayment(d) {
+        return d.payMethod in ['full', 'cod'] && money(d.payNowPaise)
+          && d.payNowPaise * 100 >= (d.printingPaise + d.designPaise + d.deliveryPaise) * (d.payMethod == 'cod' ? 30 : 100);
+      }
+      function validPaymentChange(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['payMethod', 'payNowPaise'])
+          && old.status == 'unpaid' && validPayment(d);
+      }
+      // The app says that it is paid. FOR TESTING: always look up paymentId in the Razorpay dashboard.
+      // Before real payments, only our server may do this.
+      function validPaid(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['status', 'paymentId', 'paidAt'])
+          && old.status == 'unpaid' && d.status == 'placed'
+          && d.paymentId is string && d.paymentId.matches('^pay_[A-Za-z0-9]{8,30}$')
+          && d.paidAt == request.time;
+      }
+      // A customer can cancel, but not after it is delivered.
+      // cancelledFrom must be the status at this moment. It decides about the refund, so it can't be made up.
+      function validCancel(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['status', 'cancelledFrom'])
+          && d.status == 'cancelled'
+          && d.cancelledFrom == old.get('status', 'placed')
+          && !old.get('status', 'placed').trim().lower().matches('(deliver|cancel).*');
+      }
+      allow update: if isMe(resource.data.uid)
+        && (validCancel(resource.data, request.resource.data)
+          || validPaymentChange(resource.data, request.resource.data)
+          || validPaid(resource.data, request.resource.data));
+      // Delete is needed for "Delete account".
+      allow read: if isMe(resource.data.uid);
+      // A delete that is sent twice, after the internet was lost for a moment, must not fail.
+      allow delete: if request.auth != null && (resource == null || isMe(resource.data.uid));
+      allow create: if orderId.matches('^AA-[0-9]{6}-[A-Z0-9]{5}$')
+        && isMe(request.resource.data.uid) && validOrder(request.resource.data);
+    }
+  }
+}
+======================================================================
+COPY UNTIL THE LINE ABOVE THIS ONE
+======================================================================
+
+
+CHECK THAT IT WORKS
+-------------------
+[ ] 1. Open the app and log in with the test number.
+[ ] 2. Place one test order and pay with the test card (see RAZORPAY.txt). Choose "Design it for me", because uploading
+       a design works only after Part 2.
+[ ] 3. In Firebase, open Firestore Database > Data > orders.
+       The new order must be there, with status: placed
+[ ] 4. Change status to confirmed and click Update.
+       In the app, open My orders. The order must show Confirmed.
+
+If the app says "We could not place your order. Please try again.",
+the rules are not published correctly. Do Part 1 again.
+New rules can take a minute to start working.
+
+
+PART 2. FILE RULES - ONLY AFTER THE BLAZE PLAN IS ON
+----------------------------------------------------
+Uploading a design works only after this. Until then the app says the
+upload did not work, and a customer can order only with "Design it for me".
+
+[ ] 1. In the menu on the left, open Storage and click "Get started".
+[ ] 2. Location: choose Mumbai (asia-south1) if it is offered.
+       You can't change this later.
+[ ] 3. Choose "production mode".
+[ ] 4. Click the "Rules" tab at the top.
+[ ] 5. Delete everything in the box.
+[ ] 6. Copy the rules below, paste them, and click "Publish".
+[ ] 7. Tell Claude, so the upload can be tested.
+
+======================================================================
+COPY FROM THE NEXT LINE
+======================================================================
+rules_version = '2';
+
+// Designs uploaded by customers: designs/{customer}/{random}/{file name}
+// The shop opens them with the link in the order, or in the Firebase console.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Two stars, so that "Delete account" can also list the folders.
+    match /designs/{uid}/{path=**} {
+      allow read, delete: if isMe(uid);
+    }
+    match /designs/{uid}/{folder}/{file} {
+      // The same limits are in DesignFile.kt. A file can't be replaced after it is uploaded.
+      allow create: if isMe(uid)
+        && resource == null
+        && request.resource.size > 0
+        && request.resource.size <= 50 * 1024 * 1024
+        && file.matches('^[A-Za-z0-9_-]+[.](cdr|pdf|ai|eps|psd|svg|png|jpg|jpeg|zip)$');
+    }
+  }
+}
+======================================================================
+COPY UNTIL THE LINE ABOVE THIS ONE
+======================================================================
 
 
 WHERE TO CHANGE GST

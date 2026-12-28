@@ -1,0 +1,64 @@
+AAYUSHI ARTS - HOW TO CHANGE THE STATUS OF AN ORDER
+===================================================
+
+FIRST, ONCE
+-----------
+Publish the new rules. Follow Part 1 of UPDATE_FIREBASE.txt.
+Until you do this, the new app can't save or cancel any order.
+
+
+FOR EVERY ORDER
+---------------
+1. Open https://console.firebase.google.com and choose aayushi-arts.
+2. Open Firestore Database > Data > orders.
+3. Click the order number. The customer sees the same number in the app.
+4. Find the field "status", click the pencil, and type one of these words:
+
+   unpaid       the customer has not paid yet (the app writes this)
+                Do not start on this order.
+   placed       the customer paid (the app writes this)
+                Check the payment first, see below.
+   confirmed    you accepted the order
+   shipped      you gave it to the courier, or it is ready for pickup
+   delivered    the customer has it
+   cancelled    you cancelled the order
+
+5. Click Update. The customer sees it in the app at once.
+
+Check the spelling. If the app does not know the word, it shows "Order placed",
+and then the customer sees that cancelling is still free.
+An order from before this change has no "status". Add it:
+Add field, name "status", type "string".
+
+
+WHEN A CUSTOMER CANCELS
+-----------------------
+The app changes "status" to cancelled, and adds "cancelledFrom".
+cancelledFrom is the status at that moment. It decides about the refund:
+
+   unpaid                    nothing was paid
+   placed                    full refund of anything the customer paid
+   confirmed or shipped      no refund
+
+A delivered order can't be cancelled.
+You get no message about it. So look at the status in Firebase before you start printing.
+The app does not move any money. You pay a refund yourself.
+
+CHECK THE PAYMENT
+-----------------
+Each paid order has:
+   payMethod      full = everything online.  cod = 30% online, the rest in cash
+   payNowPaise    what was paid online, in paise (44700 = Rs 447)
+   paymentId      the Razorpay payment number, starts with pay_
+
+Before you confirm an order, open Razorpay > Transactions > Payments and
+search the paymentId. The amount must be the same, and the order number is
+in the notes of the payment.
+
+If a customer says "I paid, but my order is unpaid": the app could not hear
+how the payment ended. Search the order number in Razorpay payments (it is in
+the notes and the description). If the payment is there, open the order in
+Firestore, add the field paymentId (string) with the payment number, and change
+status to placed. The customer then sees the thank-you page or the new status.
+
+Refunds: open the payment in Razorpay and click "Issue refund".

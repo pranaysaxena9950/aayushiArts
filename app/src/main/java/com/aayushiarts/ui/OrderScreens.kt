@@ -1,5 +1,10 @@
 package com.aayushiarts.ui
 
+import com.aayushiarts.ui.theme.ErrorRed
+import com.aayushiarts.ui.theme.Rose
+import com.aayushiarts.PaymentResult
+import com.aayushiarts.data.PayMethod
+import com.aayushiarts.data.OrderStatus
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -53,7 +58,7 @@ import com.aayushiarts.ui.theme.Mist
 import com.aayushiarts.ui.theme.Muted
 import com.aayushiarts.ui.theme.Surface
 import com.aayushiarts.ui.theme.TextDark
-import com.aayushiarts.ui.theme.WhatsAppGreen
+import com.aayushiarts.ui.theme.SuccessGreen
 import com.aayushiarts.with
 
 private typealias EditDraft = (Draft.() -> Draft) -> Unit
@@ -72,6 +77,8 @@ fun OptionsScreen(
     onRemoveDesign: (DesignFile) -> Unit,
 ) {
     var showPrice by rememberSaveable { mutableStateOf(false) }
+    // The file must be with us before the customer can go on.
+    val designReady = draft.needsDesign || (draft.designFiles.isNotEmpty() && uploads.none { it.error == null })
     val product = draft.product
     val look = lookOf(product.id)
     val quote = if (loggedIn) draft.quote() else null
@@ -81,7 +88,7 @@ fun OptionsScreen(
                 BigButton("Log in to see price", Click.LOG_IN_TO_SEE_PRICE, onLogIn)
             } else {
                 TotalButton(quote) { showPrice = true }
-                BigButton("Continue", Click.CONTINUE, onContinue, Modifier.weight(1f), enabled = quote != null)
+                BigButton("Continue", Click.CONTINUE, onContinue, Modifier.weight(1f), enabled = quote != null && designReady)
             }
         }
     }) {
@@ -165,6 +172,8 @@ fun OptionsScreen(
             if (!draft.needsDesign) {
                 if (loggedIn) DesignUpload(draft.designFiles, uploads, onAddDesigns, onCancelUpload, onRemoveDesign)
                 else Note("Log in to upload your design.", R.drawable.ic_upload)
+                // Says why Continue is grey.
+                if (loggedIn && draft.designFiles.isEmpty()) Text("Upload your design to continue.", style = AppType.smallStrong)
             }
             OptionRow(
                 "Design it for me", Click.DESIGN,
@@ -206,6 +215,7 @@ fun DetailsScreen(
     Section("Contact") {
         Field("Full name", draft.name, { onEdit { copy(name = it) } }, hint = "Your name")
         PhoneField(draft.phone, { onEdit { copy(phone = it) } })
+        EmailField(draft.email) { onEdit { copy(email = it) } }
     }
     if (draft.courier) {
         Section("Delivery address") {
@@ -246,7 +256,8 @@ fun AddressFields(address: Address, onChange: (Address) -> Unit) {
 @Composable
 fun ReviewScreen(
     draft: Draft,
-    uploading: Boolean,
+    placing: Boolean,
+    onEdit: EditDraft,
     onBack: () -> Unit,
     onOptions: () -> Unit,
     onDetails: () -> Unit,
@@ -256,8 +267,7 @@ fun ReviewScreen(
     val order = draft.toOrder("", 0) ?: return
     Page("Review order", onBack, step = 3, gap = 14.dp, bottom = {
         BottomBar {
-            if (uploading && !draft.needsDesign) BigButton("Uploading your design…", Click.PLACE_ORDER, {}, enabled = false)
-            else BigButton("Order on WhatsApp", Click.PLACE_ORDER, onPlace, kind = ButtonKind.WHATSAPP)
+            BigButton("Pay ${rupees(order.payNow)}", Click.PLACE_ORDER, onPlace, busy = placing)
         }
     }) {
         ProductRow(lookOf(order.productId), order.title, order.sizeText, "Change options", Click.CHANGE_OPTIONS, order.productId, onClick = onOptions)
@@ -265,12 +275,17 @@ fun ReviewScreen(
         DeliverTo(order, onDetails)
         if (order.notes.isNotEmpty()) NotesCard(order.notes)
         PriceCard(order.quote)
+        PaymentChoice(order.quote.total, order.courier, draft.payMethod) { onEdit { copy(payMethod = it) } }
         Note(
-            "Your order opens in WhatsApp. Press send there, and we will confirm the price, payment and delivery date.",
-            R.drawable.ic_chat,
+            "After you pay, we email you the design. We start printing only after you approve it.",
+            R.drawable.ic_orders,
         )
+        Note(CANCEL_RULE, R.drawable.ic_note)
     }
 }
+
+private const val CANCEL_RULE =
+    "You can cancel free until we confirm the order, with a full refund. After that you can still cancel, but there is no refund."
 
 @Composable
 private fun Specs(order: Order) = InfoCard(6.dp) {
@@ -296,6 +311,7 @@ private fun DeliverTo(order: Order, onClick: (() -> Unit)? = null) {
         AppIcon(if (order.courier) R.drawable.ic_pin else R.drawable.ic_store)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text("${order.name}, ${showPhone(order.phone)}", style = AppType.bodyStrong)
+            if (order.email.isNotEmpty()) Text(order.email, style = AppType.small, color = Muted)
             Text(if (order.courier) order.address else "Pick up from shop", style = AppType.small, color = Muted)
         }
         if (onClick != null) AppIcon(R.drawable.ic_next, Muted, 20.dp)
@@ -305,39 +321,103 @@ private fun DeliverTo(order: Order, onClick: (() -> Unit)? = null) {
 @Composable
 fun ReadyScreen(
     orderId: String,
-    whatsAppInstalled: Boolean,
-    designUploaded: Boolean,
-    onWhatsApp: () -> Unit,
+    /** Null for a moment, until the saved order comes back from the server. */
+    order: Order?,
     onOrders: () -> Unit,
     onHome: () -> Unit,
 ) = Page(gap = 20.dp, bottom = {
     Actions {
-        if (whatsAppInstalled) BigButton("Open WhatsApp again", Click.OPEN_WHATSAPP, onWhatsApp, kind = ButtonKind.WHATSAPP)
-        else BigButton("Get WhatsApp", Click.GET_WHATSAPP, onWhatsApp, kind = ButtonKind.WHATSAPP)
-        BigButton("See my orders", Click.MY_ORDERS, onOrders, kind = ButtonKind.SECONDARY)
+        BigButton("See my orders", Click.MY_ORDERS, onOrders)
         TextLink("Back to home", Click.BACK_TO_HOME, onHome)
     }
 }) {
-    if (whatsAppInstalled) {
-        StatusIcon(R.drawable.ic_chat, Leaf, WhatsAppGreen)
-        BigMessage(
-            "Press send in WhatsApp to place your order",
-            "Your order is written in the chat and saved in My orders. Order number $orderId.",
-        )
-        InfoCard(16.dp) {
-            Text("What happens next", style = AppType.heading)
-            NextStep(1, "Press send in the chat", "We only get your order after you send it.")
-            if (designUploaded) NextStep(2, "Your design is with us", "You don’t need to send it again in the chat.")
-            else NextStep(2, "Share your design or text", "Send designs as a document to keep the quality high.")
-            NextStep(3, "We reply to confirm", "You get the final price, payment and delivery date.")
-        }
-    } else {
-        StatusIcon(R.drawable.ic_alert, Amber, TextDark)
-        BigMessage(
-            "Install WhatsApp to send your order",
-            "WhatsApp is not on this phone. Your order is saved in My orders, so you can send it later.",
-        )
+    StatusIcon(R.drawable.ic_check, Leaf, SuccessGreen)
+    BigMessage("Thank you!", "Your order is placed. Your order number is $orderId.")
+    if (order != null) PlacedOrder(order)
+    InfoCard(16.dp) {
+        Text("What happens next", style = AppType.heading)
+        NextStep(1, "We check your order", "We look at your options, quantity and design.")
+        NextStep(2, "You approve the design", "We email the design${if (order != null) " to ${order.email}" else ""}. We print only after you approve it.")
+        NextStep(3, "Follow it in My orders", "The status changes there when we confirm and ship it.")
     }
+}
+
+/** After a payment that failed, was not finished, or has no known result. */
+@Composable
+fun PaymentResultScreen(
+    result: PaymentResult,
+    order: Order,
+    /** Blank when it is not known. */
+    paymentId: String,
+    paying: Boolean,
+    onBack: () -> Unit,
+    onPay: (PayMethod) -> Unit,
+    onOrder: () -> Unit,
+    onHome: () -> Unit,
+) {
+    var method by rememberSaveable { mutableStateOf(order.payMethod ?: PayMethod.FULL) }
+    Page(if (result.failed) "Payment failed" else "Payment pending", onBack, gap = 18.dp, bottom = {
+        Actions {
+            if (result.mayBePaid) BigButton("See my order", Click.SEE_ORDER, onOrder)
+            else {
+                val amount = rupees(method.payNow(order.quote.total))
+                BigButton(if (result.failed) "Try again, pay $amount" else "Pay $amount", Click.PAY_NOW, { onPay(method) }, busy = paying)
+                TextLink("Pay later", Click.PAY_LATER, onOrder)
+            }
+            if (result.mayBePaid) TextLink("Back to home", Click.BACK_TO_HOME, onHome)
+        }
+    }) {
+        if (result.failed) StatusIcon(R.drawable.ic_close, Rose, ErrorRed) else StatusIcon(R.drawable.ic_clock, Amber, TextDark)
+        when (result) {
+            PaymentResult.FAILED -> BigMessage("Your payment failed", "Your order is not placed yet. We saved it, so you can try again.")
+            PaymentResult.NO_INTERNET -> BigMessage("No internet", "The payment did not start. We saved your order. Check your connection and try again.")
+            PaymentResult.NOT_SET_UP -> BigMessage("Payment did not open", "Online payment does not work right now. We saved your order, so you can pay later.")
+            PaymentResult.NOT_PAID -> BigMessage("You have not paid yet", "Your order is saved. It is placed when you pay.")
+            PaymentResult.STOPPED -> BigMessage("Your payment is not finished", "You closed the payment page before the end. Your order is saved, and it is placed when you pay.")
+            PaymentResult.CHECKING -> BigMessage("We are checking your payment", "We did not hear if your payment worked. If money left your account, please don’t pay again.")
+            PaymentResult.SAVING -> BigMessage("Your payment is received", "Your order is not confirmed yet. Keep your internet on, and don’t pay again.")
+        }
+        InfoCard(8.dp) {
+            ValueRow("Order", order.id)
+            ValueRow(order.title, order.sizeText)
+            ValueRow("Total with GST", rupees(order.quote.total))
+            if (result.mayBePaid) ValueRow("Payment", rupees(order.payNow))
+            if (paymentId.isNotEmpty()) ValueRow("Payment number", paymentId)
+        }
+        when (result) {
+            PaymentResult.FAILED -> Note("If money left your account, you get it back.", R.drawable.ic_rupee)
+            PaymentResult.STOPPED -> Note("If money already left your account, please don’t pay again. Ask us for help in your profile.", R.drawable.ic_rupee)
+            PaymentResult.CHECKING -> Note(
+                "We look for your payment and update this order. If no money left your account, you can pay from the order page.",
+                R.drawable.ic_orders,
+            )
+            PaymentResult.SAVING -> Note("Write down the payment number. With it we can always find your payment.", R.drawable.ic_note)
+            else -> Unit
+        }
+        if (!result.mayBePaid) PaymentChoice(order.quote.total, order.courier, method) { method = it }
+    }
+}
+
+/** What the customer just ordered. */
+@Composable
+private fun PlacedOrder(order: Order) = InfoCard {
+    val look = lookOf(order.productId)
+    Text("Your order", style = AppType.heading)
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(100.dp, 80.dp).background(look.tint, RoundedCornerShape(14.dp)), Alignment.Center) {
+            Art(look.art, 80.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(order.title, style = AppType.bodyStrong)
+            Text(order.sizeText, style = AppType.small, color = Muted)
+        }
+    }
+    order.specs.forEach { (name, value) -> ValueRow(name, value) }
+    ValueRow("Design", order.designText)
+    ValueRow("Delivery", if (order.courier) "By courier" else "Pick up from shop")
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+    ValueRow("Total with GST", rupees(order.quote.total), strong = true)
+    PaidRows(order)
 }
 
 @Composable
@@ -354,12 +434,29 @@ private fun NextStep(number: Int, title: String, details: String) {
 }
 
 @Composable
-fun OrderDetailsScreen(order: Order, onBack: () -> Unit, onSend: () -> Unit, onAgain: () -> Unit) {
+fun OrderDetailsScreen(
+    order: Order,
+    /** Money may have been taken, although the order says unpaid. */
+    mayBePaid: Boolean,
+    cancelling: Boolean,
+    paying: Boolean,
+    onBack: () -> Unit,
+    onPay: (PayMethod) -> Unit,
+    onAgain: () -> Unit,
+    onCancel: () -> Unit,
+) {
     val look = lookOf(order.productId)
+    var askCancel by rememberSaveable { mutableStateOf(false) }
+    val unpaid = order.status == OrderStatus.UNPAID
+    var method by rememberSaveable { mutableStateOf(order.payMethod ?: PayMethod.FULL) }
     Page("Order ${order.id}", onBack, gap = 14.dp, bottom = {
         Actions {
-            BigButton("Send again on WhatsApp", Click.SEND_ORDER_AGAIN, onSend, kind = ButtonKind.WHATSAPP)
-            BigButton("Order again", Click.ORDER_AGAIN, onAgain, kind = ButtonKind.SECONDARY)
+            val amount = rupees(method.payNow(order.quote.total))
+            if (unpaid) BigButton(
+                if (mayBePaid) "Not charged? Pay $amount" else "Pay $amount", Click.PAY_NOW, { onPay(method) },
+                kind = if (mayBePaid) ButtonKind.SECONDARY else ButtonKind.PRIMARY, busy = paying,
+            )
+            else BigButton("Order again", Click.ORDER_AGAIN, onAgain, kind = ButtonKind.SECONDARY)
         }
     }) {
         Row(
@@ -374,9 +471,27 @@ fun OrderDetailsScreen(order: Order, onBack: () -> Unit, onSend: () -> Unit, onA
                 Text(order.sizeText, style = AppType.body, color = Muted)
             }
         }
+        StatusCard(order, mayBePaid)
+        if (unpaid) PaymentChoice(order.quote.total, order.courier, method) { method = it }
         Specs(order)
         DeliverTo(order)
         if (order.notes.isNotEmpty()) NotesCard(order.notes)
-        PriceCard(order.quote)
+        InfoCard(8.dp) {
+            PriceRows(order.quote)
+            PaidRows(order)
+            if (order.paymentId.isNotEmpty()) Text("Payment number ${order.paymentId}", style = AppType.small, color = Muted)
+        }
+        if (order.canCancel) {
+            BigButton(
+                "Cancel order", Click.CANCEL_ORDER, { askCancel = true }, kind = ButtonKind.DANGER_LIGHT, busy = cancelling,
+                enabled = !paying,
+            )
+        }
+    }
+    if (askCancel && order.canCancel) {
+        CancelDialog(order, onKeep = { askCancel = false }) {
+            askCancel = false
+            onCancel()
+        }
     }
 }

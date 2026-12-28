@@ -1,10 +1,12 @@
 package com.aayushiarts
 
+import com.aayushiarts.data.PayMethod
 import com.aayushiarts.data.Catalog
 import com.aayushiarts.data.DesignFile
 import com.aayushiarts.data.DesignRules
 import com.aayushiarts.data.Draft
 import com.aayushiarts.data.Order
+import com.aayushiarts.data.OrderStatus
 import com.aayushiarts.data.Pricing
 import com.aayushiarts.data.Validation
 import org.junit.Assert.assertEquals
@@ -18,7 +20,7 @@ class DraftTest {
     private val cards = Draft.of(Catalog.find("visiting_card")!!)
     private val flex = Draft.of(Catalog.find("flex")!!)
     private val filled = cards.copy(
-        tile = 1, picks = listOf(1, 1), name = " Riya Sharma ", phone = "9876543210",
+        tile = 1, picks = listOf(1, 1), name = " Riya Sharma ", phone = "9876543210", email = "riya@example.com ",
         line = "12, MG Road", city = "Bengaluru", pin = "560001", state = "Karnataka",
     )
 
@@ -52,6 +54,30 @@ class DraftTest {
         assertEquals("4 x 2.5 ft, 1 piece", flex.copy(width = "4.", height = "02.50").sizeText)
     }
 
+    @Test fun needsAnEmailForTheDesign() {
+        assertEquals("riya@example.com", filled.toOrder("AA", 0)!!.email)
+        for (good in listOf("a@b.in", "riya.s+print@mail.co.in")) assertTrue(good, filled.copy(email = good).detailsValid)
+        for (bad in listOf("", "riya", "riya@", "riya@mail", "a b@mail.in", "@mail.in", "a@mail..in", "a@b.in,c@d.in")) {
+            assertFalse(bad, filled.copy(email = bad).detailsValid)
+        }
+    }
+
+    @Test fun ownDesignMustBeUploaded() {
+        assertFalse(cards.hasDesign)
+        assertTrue(cards.copy(needsDesign = true).hasDesign)
+        assertTrue(cards.copy(designFiles = listOf(DesignFile("card.cdr", "https://x/y"))).hasDesign)
+    }
+
+    @Test fun cashOnDeliveryPays30PercentNow() {
+        val full = filled.toOrder("AA", 0)!!
+        assertEquals(1490_00, full.payNow)
+        assertEquals(0, full.payLater)
+        val cod = filled.copy(payMethod = PayMethod.COD).toOrder("AA", 0)!!
+        assertEquals(447_00, cod.payNow)
+        assertEquals(1043_00, cod.payLater)
+        assertEquals(89_00, PayMethod.COD.payNow(295_00)) // 88.50, rounded up
+    }
+
     @Test fun pickupNeedsNoAddress() {
         val noAddress = filled.copy(line = "", city = "", pin = "", state = "")
         assertFalse(noAddress.detailsValid)
@@ -59,35 +85,24 @@ class DraftTest {
         assertEquals("", noAddress.copy(courier = false).toOrder("AA", 0)!!.address)
     }
 
-    @Test fun writesTheWhatsAppMessage() {
-        assertEquals(
-            """
-            *New order AA-1*
-            Visiting cards: 500 pieces
-            Printing: Both sides
-            Finish: Matte
-            Design: I will send my design
-
-            Printing: ₹1,163
-            Courier: ₹100
-            GST 18%: ₹227
-            *Estimated total: ₹1,490*
-
-            Name: Riya Sharma
-            Mobile: +91 9876543210
-            Deliver to: 12, MG Road, Bengaluru, Karnataka 560001
-            """.trimIndent(),
-            filled.toOrder("AA-1", 0)!!.message(),
-        )
-    }
-
     @Test fun uploadedDesignsGoIntoTheOrder() {
         val file = DesignFile("card.cdr", "https://x/y")
         val order = filled.copy(designFiles = listOf(file)).toOrder("AA-1", 0)!!
-        assertTrue("Design files:\ncard.cdr: https://x/y" in order.message())
         assertEquals("1 file uploaded", order.designText)
         assertEquals(listOf(file), Draft.again(order)!!.designFiles)
         assertEquals(emptyList<DesignFile>(), filled.copy(designFiles = listOf(file), needsDesign = true).toOrder("AA-1", 0)!!.designFiles)
+    }
+
+    @Test fun readsTheStatusTheShopTyped() {
+        val typed = mapOf(
+            null to OrderStatus.PLACED, "placed" to OrderStatus.PLACED, "unpaid" to OrderStatus.UNPAID, "Confirmed" to OrderStatus.CONFIRMED,
+            " shipped " to OrderStatus.SHIPPED, "DELIVERED" to OrderStatus.DELIVERED, "canceled" to OrderStatus.CANCELLED,
+        )
+        typed.forEach { (text, status) -> assertEquals(text, status, OrderStatus.of(text)) }
+        val order = filled.toOrder("AA-1", 0)!!
+        assertEquals(OrderStatus.UNPAID, order.status)
+        val can = OrderStatus.entries.filter { order.copy(status = it).canCancel }
+        assertEquals(listOf(OrderStatus.UNPAID, OrderStatus.PLACED, OrderStatus.CONFIRMED, OrderStatus.SHIPPED), can)
     }
 
     @Test fun tileRatesFollowTheOptions() {
@@ -110,7 +125,7 @@ class DraftTest {
     @Test fun ownTshirtSkipsSizeAndFabric() {
         // Fabric and size were chosen before switching, and must not count.
         val own = Draft.of(Catalog.find("tshirt")!!).copy(
-            picks = listOf(1, 1, 2, 4), courier = false, name = "R", phone = "9876543210",
+            picks = listOf(1, 1, 2, 4), courier = false, name = "R", phone = "9876543210", email = "r@x.in",
         )
         assertEquals(listOf("T-shirt", "Print"), own.groups.map { it.value.name })
         assertEquals(280_00, own.quote()!!.printing) // 399 - 60% + 30%
@@ -133,7 +148,7 @@ class DraftTest {
         assertEquals(filled.quote(), again.quote())
         val odd = filled.copy(otherQty = true, customQty = "750")
         assertEquals(750, Draft.again(odd.toOrder("AA-1", 0)!!)!!.pieces)
-        val banner = flex.copy(width = "6", customQty = "2", courier = false, name = "R", phone = "9876543210")
+        val banner = flex.copy(width = "6", customQty = "2", courier = false, name = "R", phone = "9876543210", email = "r@x.in")
         assertEquals(banner.sizeText, Draft.again(banner.toOrder("AA-1", 0)!!)!!.sizeText)
     }
 

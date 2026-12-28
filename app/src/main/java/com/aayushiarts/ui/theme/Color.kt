@@ -24,5 +24,7 @@ val Sky = Color(0xFFE1E8FB)
 val Lilac = Color(0xFFECE3FA)
 val Leaf = Color(0xFFDFF1E3)
 val ErrorRed = Color(0xFFB00020)
-val WhatsAppGreen = Color(0xFF0E7A41)
+/** For everything that went well. */
+val SuccessGreen = Color(0xFF0E7A41)
+val WhatsAppGreen = SuccessGreen
 val Disabled = Color(0xFFE3D7CE)

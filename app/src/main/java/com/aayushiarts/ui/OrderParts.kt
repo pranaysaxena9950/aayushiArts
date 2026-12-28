@@ -1,5 +1,9 @@
 package com.aayushiarts.ui
 
+import com.aayushiarts.data.ShopInfo
+import com.aayushiarts.data.PayMethod
+import com.aayushiarts.data.OrderStatus
+import com.aayushiarts.data.Order
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.widget.Toast
@@ -52,6 +56,39 @@ import com.aayushiarts.ui.theme.Paper
 import com.aayushiarts.ui.theme.Surface
 
 // Parts of the options screen: the total with its price details, and uploading a design.
+
+/** Pay everything now, or a part now and the rest in cash. */
+@Composable
+fun PaymentChoice(total: Long, courier: Boolean, method: PayMethod, onChange: (PayMethod) -> Unit) = Section("Payment") {
+    OptionRow(
+        "Pay now", Click.PAY_METHOD, "${rupees(total)} by UPI, card or net banking",
+        R.drawable.ic_rupee, method == PayMethod.FULL,
+    ) { onChange(PayMethod.FULL) }
+    val now = PayMethod.COD.payNow(total)
+    OptionRow(
+        if (courier) "Cash on delivery" else "Cash at pickup", Click.PAY_METHOD,
+        "${ShopInfo.COD_ADVANCE_PERCENT}% now, ${rupees(now)}. ${rupees(total - now)} ${if (courier) "on delivery" else "at pickup"}.",
+        if (courier) R.drawable.ic_truck else R.drawable.ic_store, method == PayMethod.COD,
+    ) { onChange(PayMethod.COD) }
+}
+
+/** What is paid and what is left. Empty for orders without an online payment. */
+@Composable
+fun PaidRows(order: Order) {
+    if (order.payMethod == null || order.paymentId.isEmpty()) return
+    ValueRow("Paid online", rupees(order.payNow))
+    if (order.payLater > 0 && order.status != OrderStatus.CANCELLED) {
+        val done = order.status == OrderStatus.DELIVERED
+        ValueRow(
+            when {
+                done -> "Paid in cash"
+                order.courier -> "Pay on delivery"
+                else -> "Pay at pickup"
+            },
+            rupees(order.payLater),
+        )
+    }
+}
 
 /** The total next to Continue. The arrow shows that a tap opens the price details. */
 @Composable

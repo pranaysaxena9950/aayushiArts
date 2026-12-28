@@ -31,7 +31,8 @@ service cloud.firestore {
         return d.keys().hasOnly(['uid', 'productId', 'title', 'sizeText', 'pieces', 'width', 'height',
               'specs', 'needsDesign', 'courier', 'printingPaise', 'designPaise', 'deliveryPaise',
               'gstPercent', 'designFiles',
-              'name', 'phone', 'address', 'notes', 'createdAt'])
+              'name', 'phone', 'email', 'address', 'notes', 'createdAt', 'status', 'payMethod', 'payNowPaise'])
+          && d.status == 'unpaid' && validPayment(d)
           && text(d.productId, 40) && text(d.title, 80) && text(d.sizeText, 80)
           && d.pieces is int && d.pieces > 0
           && text(d.width, 20) && text(d.height, 20)
@@ -41,10 +42,40 @@ service cloud.firestore {
           && d.gstPercent is int && d.gstPercent >= 0 && d.gstPercent <= 100
           && d.designFiles is list && d.designFiles.size() <= 5
           && text(d.name, 100) && d.phone.matches('^[6-9][0-9]{9}$')
+          && text(d.email, 100) && d.email.matches('^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$')
           && text(d.address, 500) && text(d.notes, 1000)
           && d.createdAt == request.time;
       }
-      // An order can't be changed after it is placed. Delete is needed for "Delete account".
+      // Pay everything now, or 30% now and the rest on delivery. Checked without GST, so it is a lower limit.
+      function validPayment(d) {
+        return d.payMethod in ['full', 'cod'] && money(d.payNowPaise)
+          && d.payNowPaise * 100 >= (d.printingPaise + d.designPaise + d.deliveryPaise) * (d.payMethod == 'cod' ? 30 : 100);
+      }
+      function validPaymentChange(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['payMethod', 'payNowPaise'])
+          && old.status == 'unpaid' && validPayment(d);
+      }
+      // The app says that it is paid. FOR TESTING: always look up paymentId in the Razorpay dashboard.
+      // Before real payments, only our server may do this.
+      function validPaid(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['status', 'paymentId', 'paidAt'])
+          && old.status == 'unpaid' && d.status == 'placed'
+          && d.paymentId is string && d.paymentId.matches('^pay_[A-Za-z0-9]{8,30}$')
+          && d.paidAt == request.time;
+      }
+      // A customer can cancel, but not after it is delivered.
+      // cancelledFrom must be the status at this moment. It decides about the refund, so it can't be made up.
+      function validCancel(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['status', 'cancelledFrom'])
+          && d.status == 'cancelled'
+          && d.cancelledFrom == old.get('status', 'placed')
+          && !old.get('status', 'placed').trim().lower().matches('(deliver|cancel).*');
+      }
+      allow update: if isMe(resource.data.uid)
+        && (validCancel(resource.data, request.resource.data)
+          || validPaymentChange(resource.data, request.resource.data)
+          || validPaid(resource.data, request.resource.data));
+      // Delete is needed for "Delete account".
       allow read: if isMe(resource.data.uid);
       // A delete that is sent twice, after the internet was lost for a moment, must not fail.
       allow delete: if request.auth != null && (resource == null || isMe(resource.data.uid));

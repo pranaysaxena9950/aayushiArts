@@ -17,10 +17,12 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
@@ -42,6 +44,12 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "FirebaseBackend"
 private const val DELETE_TIMEOUT_MS = 30_000L
+private const val ORDER_TIMEOUT_MS = 20_000L
+
+// The same words are in firestore.rules.
+private const val UNPAID = "unpaid"
+private const val PLACED = "placed"
+private const val CANCELLED = "cancelled"
 
 /** How long an upload keeps trying after the internet is gone. */
 private const val UPLOAD_RETRY_MS = 60_000L
@@ -159,9 +167,74 @@ class FirebaseBackend(
         userDoc(uid).set(fields, SetOptions.merge()).reportTo(onError)
     }
 
-    override fun placeOrder(order: Order, onError: () -> Unit) {
-        val uid = auth.currentUser?.uid ?: return onError()
-        db.collection("orders").document(order.id).set(order.toMap(uid)).reportTo(onError)
+    override suspend fun placeOrder(order: Order) {
+        attempt("We could not place your order. Please try again.") {
+            val doc = db.collection("orders").document(order.id)
+            val fields = order.toMap(requireUser().uid)
+            withTimeout(ORDER_TIMEOUT_MS) {
+                try {
+                    // A normal write would wait on the phone without internet. A transaction fails, so we can say so.
+                    db.runTransaction<Void?> { it.set(doc, fields); null }.await()
+                } catch (e: FirebaseFirestoreException) {
+                    // An order can't be written twice. Refused can mean that an earlier try did arrive.
+                    if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED || !isSaved(doc)) throw e
+                }
+            }
+        }
+    }
+
+    private suspend fun isSaved(doc: DocumentReference) = try {
+        doc.get(Source.SERVER).await().exists()
+    } catch (e: FirebaseFirestoreException) {
+        false // An order that does not exist can't be read either.
+    }
+
+    override suspend fun changePayment(order: Order, method: PayMethod) {
+        attempt("We could not change the payment. Please try again.") {
+            val doc = db.collection("orders").document(order.id)
+            withTimeout(ORDER_TIMEOUT_MS) {
+                db.runTransaction<Void?> {
+                    it.update(doc, "payMethod", method.key, "payNowPaise", method.payNow(order.quote.total))
+                    null
+                }.await()
+            }
+        }
+    }
+
+    override suspend fun savePayment(orderId: String, paymentId: String) {
+        attempt("You paid, but we could not save it. Please write down this payment number: $paymentId") {
+            try {
+                withTimeout(ORDER_TIMEOUT_MS) {
+                    // A normal write and not a transaction: it stays on the phone until there is internet.
+                    db.collection("orders").document(orderId).update(
+                        "status", PLACED, "paymentId", paymentId, "paidAt", FieldValue.serverTimestamp(),
+                    ).await()
+                }
+            } catch (e: TimeoutCancellationException) {
+                throw UserMessage("You paid. We will save it as soon as you have internet. Payment number: $paymentId", e)
+            }
+        }
+    }
+
+    override suspend fun waitUntilSent() {
+        db.waitForPendingWrites().await()
+    }
+
+    override suspend fun cancelOrder(order: Order) {
+        attempt("We could not cancel your order. Check your internet and try again.") {
+            val doc = db.collection("orders").document(order.id)
+            val done = withTimeout(ORDER_TIMEOUT_MS) {
+                db.runTransaction { change ->
+                    val status = change.get(doc).getString("status")
+                    val same = OrderStatus.of(status) == order.status
+                    if (same) {
+                        change.update(doc, "status", CANCELLED, "cancelledFrom", status ?: PLACED)
+                    }
+                    same
+                }.await()
+            }
+            if (!done) throw UserMessage("The status of this order has just changed. Please look at it again.")
+        }
     }
 
     override fun uploadDesign(file: PickedFile): Flow<UploadEvent> = callbackFlow {
@@ -183,7 +256,7 @@ class FirebaseBackend(
                 close()
             } catch (e: FirebaseException) {
                 Log.w(TAG, "Upload failed", e)
-                close(UserMessage("The upload did not work. Try again, or send the file on WhatsApp after you order.", e))
+                close(UserMessage("The upload did not work. Remove it and try again, or choose Design it for me.", e))
             }
         }
         // Does nothing when the upload is already done.
@@ -247,6 +320,7 @@ private fun readable(e: FirebaseException, fallback: String): UserMessage {
         expired -> "That code is too old. Please send a new one."
         wrongCode -> "That code is not right. Check the SMS and try again."
         e is FirebaseNetworkException -> NO_INTERNET
+        e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.UNAVAILABLE -> NO_INTERNET
         e is FirebaseTooManyRequestsException -> "Too many tries. Please wait a while and try again."
         e is FirebaseAuthUserCollisionException -> "This number already has another account."
         e is FirebaseAuthRecentLoginRequiredException -> "Please log out, log in again, and then retry."
@@ -282,9 +356,13 @@ private fun Order.toMap(uid: String): Map<String, Any> = mapOf(
     "gstPercent" to gstPercent,
     "name" to name,
     "phone" to phone,
+    "email" to email,
     "address" to address,
     "notes" to notes,
     "createdAt" to FieldValue.serverTimestamp(),
+    "status" to UNPAID,
+    "payMethod" to (payMethod ?: PayMethod.FULL).key,
+    "payNowPaise" to payNow,
 )
 
 /** Null when the document is not a usable order, so one bad entry can't break the list. */
@@ -307,9 +385,15 @@ private fun DocumentSnapshot.toOrder(): Order? {
         gstPercent = getLong("gstPercent")?.toInt() ?: 0,
         name = getString("name").orEmpty(),
         phone = getString("phone").orEmpty(),
+        email = getString("email").orEmpty(),
         address = getString("address").orEmpty(),
         notes = getString("notes").orEmpty(),
         createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE)?.toDate()?.time ?: 0,
+        status = OrderStatus.of(getString("status")),
+        payMethod = PayMethod.of(getString("payMethod")),
+        payNow = getLong("payNowPaise") ?: 0,
+        paymentId = getString("paymentId").orEmpty(),
+        cancelledFrom = getString("cancelledFrom")?.let(OrderStatus::of),
     )
 }
 

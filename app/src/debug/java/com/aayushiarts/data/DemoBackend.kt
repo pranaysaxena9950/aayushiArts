@@ -53,8 +53,29 @@ class DemoBackend : Backend {
         profile.value = profile.value.copy(addresses = addresses)
     }
 
-    override fun placeOrder(order: Order, onError: () -> Unit) {
+    override suspend fun placeOrder(order: Order) {
+        delay(400)
         orders.value = listOf(order) + orders.value
+    }
+
+    override suspend fun changePayment(order: Order, method: PayMethod) =
+        change(order.id) { it.copy(payMethod = method, payNow = method.payNow(it.quote.total)) }
+
+    override suspend fun savePayment(orderId: String, paymentId: String) =
+        change(orderId) { it.copy(status = OrderStatus.PLACED, paymentId = paymentId) }
+
+    private suspend fun change(id: String, change: (Order) -> Order) {
+        delay(400)
+        orders.value = orders.value.map { if (it.id == id) change(it) else it }
+    }
+
+    override suspend fun waitUntilSent() = Unit
+
+    override suspend fun cancelOrder(order: Order) {
+        delay(400)
+        orders.value = orders.value.map {
+            if (it.id == order.id) it.copy(status = OrderStatus.CANCELLED, cancelledFrom = it.status) else it
+        }
     }
 
     override fun uploadDesign(file: PickedFile): Flow<UploadEvent> = flow {

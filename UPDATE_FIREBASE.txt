@@ -11,9 +11,9 @@ Do not mix them up. Each one has its own page in Firebase.
 
 PART 1. DATABASE RULES - DO THIS NOW
 ------------------------------------
-Until you do this, the new app can't save or cancel any order.
+Until you do this, the new app can't save orders or customer details.
 Do it even if you published rules before. They changed again on 28 December:
-each order now also has the payment.
+every customer now has a customer ID and an account status.
 
 [ ] 1. Open https://console.firebase.google.com on the computer.
 [ ] 2. Click the project aayushi-arts.
@@ -47,23 +47,91 @@ service cloud.firestore {
       return value is int && value >= 0;
     }
 
-    match /users/{uid} {
+    // The account behind a login, before and after the change that is asked for now.
+    function accountPath() {
+      return /databases/$(database)/documents/accounts/$(request.auth.uid);
+    }
+    function account() {
+      return get(accountPath()).data;
+    }
+    function accountAfter() {
+      return getAfter(accountPath()).data;
+    }
+    function userAfter(userId) {
+      return getAfter(/databases/$(database)/documents/users/$(string(userId))).data;
+    }
+    function lastIdAfter() {
+      return getAfter(/databases/$(database)/documents/counters/users).data.last;
+    }
+    // The shop can close an account by typing DELETED as its status.
+    function isOpen(status) {
+      return status.trim().upper() != 'DELETED';
+    }
+
+    // The last customer number. It goes up by 1, and only together with a new account.
+    match /counters/users {
+      allow get: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['last'])
+        && request.resource.data.last == (resource == null ? 2027001 : resource.data.last + 1)
+        && !exists(accountPath())
+        && accountAfter().userId == request.resource.data.last;
+    }
+
+    match /accounts/{uid} {
+      allow get: if isMe(uid);
+      allow create: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['userId', 'status', 'createdAt'])
+        && request.resource.data.status in ['CREATED', 'ACTIVE']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.userId == lastIdAfter()
+        && userAfter(request.resource.data.userId).uid == uid;
+      // CREATED becomes ACTIVE, and both can become DELETED. A closed account can't be opened again.
+      allow update: if isMe(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && isOpen(resource.data.status)
+        && request.resource.data.status in ['ACTIVE', 'DELETED']
+        && userAfter(resource.data.userId).status == request.resource.data.status;
+    }
+
+    match /users/{userId} {
       function validUser(d) {
-        return d.keys().hasOnly(['name', 'addresses'])
-          && text(d.get('name', ''), 100)
-          && d.get('addresses', []) is list
-          && d.get('addresses', []).size() <= 10;
+        return d.keys().hasOnly(['id', 'uid', 'name', 'email', 'phone', 'addresses', 'status', 'createdAt'])
+          && text(d.name, 100) && text(d.email, 100)
+          && d.addresses is list && d.addresses.size() <= 10;
       }
-      allow read, delete: if isMe(uid);
-      allow create, update: if isMe(uid) && validUser(request.resource.data);
+      function phoneOfLogin(phone) {
+        return request.auth.token.phone_number == '+91' + phone;
+      }
+      function isEmpty(d) {
+        return d.name == '' && d.email == '' && d.phone == '' && d.addresses.size() == 0;
+      }
+      // Customers from before the customer numbers are stored under their login. The app moves them.
+      allow get: if isMe(userId) || isMe(resource.data.uid);
+      allow delete: if isMe(userId);
+      allow create: if isMe(request.resource.data.uid) && validUser(request.resource.data)
+        && userId == string(request.resource.data.id)
+        && request.resource.data.id == lastIdAfter()
+        && request.resource.data.id == accountAfter().userId
+        && request.resource.data.status == accountAfter().status
+        && request.resource.data.createdAt == request.time
+        && phoneOfLogin(request.resource.data.phone);
+      allow update: if isMe(resource.data.uid) && validUser(request.resource.data)
+        && isOpen(account().status)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'uid', 'createdAt'])
+        && request.resource.data.status == accountAfter().status
+        && (request.resource.data.status == 'DELETED'
+          ? isEmpty(request.resource.data)
+          : request.resource.data.phone == resource.data.phone || phoneOfLogin(request.resource.data.phone));
     }
 
     match /orders/{orderId} {
       function validOrder(d) {
-        return d.keys().hasOnly(['uid', 'productId', 'title', 'sizeText', 'pieces', 'width', 'height',
+        return d.keys().hasOnly(['uid', 'userId', 'productId', 'title', 'sizeText', 'pieces', 'width', 'height',
               'specs', 'needsDesign', 'courier', 'printingPaise', 'designPaise', 'deliveryPaise',
               'gstPercent', 'designFiles',
               'name', 'phone', 'email', 'address', 'notes', 'createdAt', 'status', 'payMethod', 'payNowPaise'])
+          && d.userId == account().userId && isOpen(account().status)
           && d.status == 'unpaid' && validPayment(d)
           && text(d.productId, 40) && text(d.title, 80) && text(d.sizeText, 80)
           && d.pieces is int && d.pieces > 0
@@ -77,6 +145,11 @@ service cloud.firestore {
           && text(d.email, 100) && d.email.matches('^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$')
           && text(d.address, 500) && text(d.notes, 1000)
           && d.createdAt == request.time;
+      }
+      // Orders from before the customer numbers get theirs once.
+      function validLink(old, d) {
+        return d.diff(old).affectedKeys().hasOnly(['userId'])
+          && !('userId' in old) && d.userId == account().userId;
       }
       // Pay everything now, or 30% now and the rest on delivery. Checked without GST, so it is a lower limit.
       function validPayment(d) {
@@ -106,7 +179,8 @@ service cloud.firestore {
       allow update: if isMe(resource.data.uid)
         && (validCancel(resource.data, request.resource.data)
           || validPaymentChange(resource.data, request.resource.data)
-          || validPaid(resource.data, request.resource.data));
+          || validPaid(resource.data, request.resource.data)
+          || validLink(resource.data, request.resource.data));
       // Delete is needed for "Delete account".
       allow read: if isMe(resource.data.uid);
       // A delete that is sent twice, after the internet was lost for a moment, must not fail.
@@ -128,6 +202,8 @@ CHECK THAT IT WORKS
        a design works only after Part 2.
 [ ] 3. In Firebase, open Firestore Database > Data > orders.
        The new order must be there, with status: placed
+       and a userId. In Data > accounts and Data > users you see
+       the same number. All tables are explained in DATABASE.txt.
 [ ] 4. Change status to confirmed and click Update.
        In the app, open My orders. The order must show Confirmed.
 

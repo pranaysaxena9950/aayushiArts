@@ -1,5 +1,16 @@
 package com.aayushiarts.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import com.aayushiarts.ui.theme.MutedOnGlass
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -14,7 +25,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -67,6 +77,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -108,7 +119,16 @@ import com.aayushiarts.ui.theme.Surface
 import com.aayushiarts.ui.theme.TextDark
 import com.aayushiarts.ui.theme.WhatsAppGreen
 
-/** Page frame: optional title bar and progress, scrolling content, and an optional fixed bottom part. */
+/** Heights of the glass bars. The content leaves this much space free, and scrolls below them. */
+private class BarHeights {
+    var top by mutableIntStateOf(0)
+    var bottom by mutableIntStateOf(0)
+}
+
+/**
+ * Page frame: scrolling content that fills the screen, with glass floating over it. The glass is the title bar with the
+ * progress (or [top] instead), the [bottom] part, and a [sheet] that is open while [sheetOpen] is true.
+ */
 @Composable
 fun Page(
     title: String? = null,
@@ -117,48 +137,130 @@ fun Page(
     gap: Dp = 18.dp,
     footer: Boolean = false,
     bottom: (@Composable () -> Unit)? = null,
+    top: (@Composable () -> Unit)? = null,
+    sheetOpen: Boolean = false,
+    onSheetClose: () -> Unit = {},
+    sheet: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val focus = LocalFocusManager.current
     // A tap next to the text boxes closes the keyboard.
     val closesKeyboard = Modifier.pointerInput(focus) { detectTapGestures { focus.clearFocus() } }
-    Column(Modifier.fillMaxSize().background(Paper).then(closesKeyboard).statusBarsPadding()) {
-        if (title != null) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) {
-                    IconButton({ Events.click(Click.BACK); onBack() }) { AppIcon(R.drawable.ic_back, TextDark, description = "Back") }
+    val scrolled = remember { Backdrop() }
+    val wholePage = remember { Backdrop() }
+    val bars = remember { BarHeights() }
+    val keyboard = WindowInsets.ime
+    val sheetShown = animateFloatAsState(if (sheetOpen) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "sheet")
+
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().glassSource(wholePage)
+                // TalkBack stays inside the open sheet.
+                .then(if (sheetOpen) Modifier.clearAndSetSemantics { } else Modifier),
+        ) {
+            CompositionLocalProvider(LocalBackdrop provides scrolled) {
+                Layout(
+                    listOf(
+                        {
+                            Box(Modifier.glassSource(scrolled).background(Paper).then(closesKeyboard)) {
+                                ScrollingContent(bars, gap, footer, content)
+                            }
+                        },
+                        { StatusBarFade(if (top != null || title != null) 28.dp else 10.dp) },
+                        {
+                            Box(Modifier.fillMaxWidth().statusBarsPadding()) {
+                                if (top != null) top() else if (title != null) TitleBar(title, onBack, step)
+                            }
+                        },
+                        {
+                            // An open sheet takes the place of the bar, so that there is no glass on glass.
+                            Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1 - sheetShown.value }) {
+                                if (bottom != null) bottom() else Spacer(Modifier.navigationBarsPadding())
+                            }
+                        },
+                    ),
+                    Modifier.fillMaxSize().background(Paper),
+                ) { (contents, fades, tops, bottoms), constraints ->
+                    val loose = constraints.copy(minHeight = 0)
+                    val topBar = tops.first().measure(loose)
+                    val bottomBar = bottoms.first().measure(loose)
+                    val fade = fades.first().measure(loose)
+                    // While typing, the content stays between the bars. Otherwise the text box could end up below one.
+                    // The total scrolling distance is the same both ways, so nothing jumps.
+                    val typing = keyboard.getBottom(this) > 0
+                    bars.top = if (typing) 0 else topBar.height
+                    bars.bottom = if (typing) 0 else bottomBar.height
+                    val height = if (typing) constraints.maxHeight - topBar.height - bottomBar.height else constraints.maxHeight
+                    val body = contents.first().measure(Constraints.fixed(constraints.maxWidth, height.coerceAtLeast(0)))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        body.place(0, if (typing) topBar.height else 0)
+                        fade.place(0, 0)
+                        topBar.place(0, 0)
+                        bottomBar.place(0, constraints.maxHeight - bottomBar.height)
+                    }
                 }
-                Text(
-                    title, Modifier.padding(start = 4.dp).weight(1f).semantics { heading() },
-                    style = AppType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
             }
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(TextDark, alpha = 0.32f * sheetShown.value) })
+        }
+        if (sheet != null) GlassSheet(sheetOpen, sheetShown, wholePage, onSheetClose, sheet)
+    }
+}
+
+@Composable
+private fun ScrollingContent(bars: BarHeights, gap: Dp, footer: Boolean, content: @Composable ColumnScope.() -> Unit) = Layout(
+    content = {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            content = content,
+        )
+        if (footer) Footer()
+    },
+    modifier = Modifier.verticalScroll(rememberScrollState()).drawBehind {
+        // The colour of the footer goes on below the glass.
+        if (footer) drawRect(Amber, Offset(0f, size.height - bars.bottom - 1), Size(size.width, bars.bottom + 1f))
+    },
+) { parts, constraints ->
+    val placed = parts.map { it.measure(constraints.copy(minHeight = 0)) }
+    // At least as tall as the screen, so that the footer is at the bottom of short pages too.
+    val height = maxOf(constraints.minHeight, bars.top + placed.sumOf { it.height } + bars.bottom)
+    layout(constraints.maxWidth, height) {
+        placed[0].place(0, bars.top)
+        placed.getOrNull(1)?.let { it.place(0, height - bars.bottom - it.height) }
+    }
+}
+
+/** Keeps the clock readable when content scrolls below it. [below] is how far it goes on under the status bar. */
+@Composable
+private fun StatusBarFade(below: Dp) = Box(
+    Modifier.fillMaxWidth()
+        .background(Brush.verticalGradient(0f to Paper, 0.7f to Paper.copy(alpha = 0.94f), 1f to Paper.copy(alpha = 0f)))
+        .statusBarsPadding().height(below),
+)
+
+/** Glass bar at the top. The back button is round, and the corner of the bar has the same centre. */
+@Composable
+private fun TitleBar(title: String, onBack: (() -> Unit)?, step: Int?) {
+    Column(
+        Modifier.padding(start = GlassShape.Margin, end = GlassShape.Margin, top = 4.dp, bottom = 8.dp)
+            .fillMaxWidth().glass(26.dp),
+    ) {
+        Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconButton({ Events.click(Click.BACK); onBack() }) { AppIcon(R.drawable.ic_back, TextDark, description = "Back") }
+            }
+            Text(
+                title, Modifier.padding(start = if (onBack != null) 4.dp else 18.dp, end = 18.dp).weight(1f).semantics { heading() },
+                style = AppType.heading, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         if (step != null) Progress(step)
-        BoxWithConstraints(Modifier.weight(1f)) {
-            // At least as tall as the screen, so that the footer is at the bottom of short pages too.
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
-                Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                    content = content,
-                )
-                if (footer) Footer(if (bottom == null) Modifier.navigationBarsPadding() else Modifier)
-            }
-        }
-        bottom?.invoke()
     }
 }
 
 @Composable
 private fun Progress(step: Int) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (i in 1..3) {
                 Box(Modifier.weight(1f).height(4.dp).background(Line, CircleShape)) {
@@ -171,68 +273,68 @@ private fun Progress(step: Int) {
         }
         Text(
             "Step $step of 3: ${listOf("Options", "Your details", "Review")[step - 1]}",
-            style = AppType.caption, color = Muted,
+            style = AppType.caption, color = MutedOnGlass,
         )
     }
 }
 
-/** White bar with a line on top. Moves up with the keyboard. */
+/** Glass bar with buttons next to each other. Moves up with the keyboard. */
 @Composable
 fun BottomBar(content: @Composable RowScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Surface)) {
-        HorizontalDivider(color = Line)
-        Row(
-            Modifier.fillMaxWidth().aboveKeyboard().padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
-    }
+    Row(
+        Modifier.floatingBar().glass(GlassShape.BarCorner).padding(GlassShape.BarInset),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
-/** Stacked buttons without a background. */
+/** Glass bar with buttons below each other. */
 @Composable
 fun Actions(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().aboveKeyboard().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.floatingBar().glass(GlassShape.BarCorner).padding(GlassShape.BarInset),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content,
     )
 }
 
 @Composable
+private fun Modifier.floatingBar() = fillMaxWidth().aboveKeyboard()
+    .padding(start = GlassShape.Margin, end = GlassShape.Margin, top = 8.dp, bottom = 10.dp)
+
+@Composable
 private fun Modifier.aboveKeyboard() = windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
 
 @Composable
 fun NavBar(selected: String, onTab: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Surface)) {
-        HorizontalDivider(color = Line)
-        Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            NavTab("Home", Click.TAB_HOME, R.drawable.ic_home, selected == Route.HOME) { onTab(Route.HOME) }
-            NavTab("Products", Click.TAB_PRODUCTS, R.drawable.ic_grid, selected == Route.PRODUCTS) { onTab(Route.PRODUCTS) }
-            NavTab("My orders", Click.TAB_ORDERS, R.drawable.ic_orders, selected == Route.ORDERS) { onTab(Route.ORDERS) }
-            NavTab("Profile", Click.TAB_PROFILE, R.drawable.ic_user, selected == Route.PROFILE) { onTab(Route.PROFILE) }
-        }
+    Row(
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(start = GlassShape.Margin, end = GlassShape.Margin, top = 8.dp, bottom = 10.dp)
+            .glass(GlassShape.NavCorner).padding(GlassShape.TabInset),
+    ) {
+        NavTab("Home", Click.TAB_HOME, R.drawable.ic_home, selected == Route.HOME) { onTab(Route.HOME) }
+        NavTab("Products", Click.TAB_PRODUCTS, R.drawable.ic_grid, selected == Route.PRODUCTS) { onTab(Route.PRODUCTS) }
+        NavTab("My orders", Click.TAB_ORDERS, R.drawable.ic_orders, selected == Route.ORDERS) { onTab(Route.ORDERS) }
+        NavTab("Profile", Click.TAB_PROFILE, R.drawable.ic_user, selected == Route.PROFILE) { onTab(Route.PROFILE) }
     }
 }
 
+/** The open tab is solid, because orange text can't be read on glass over a dark picture. */
 @Composable
 private fun RowScope.NavTab(label: String, click: Click, @DrawableRes icon: Int, on: Boolean, onClick: () -> Unit) {
-    val color = if (on) Ink else Muted
+    val color = if (on) Ink else MutedOnGlass
     val source = remember { MutableInteractionSource() }
     Column(
-        Modifier.weight(1f).pressScale(source).clip(RoundedCornerShape(16.dp))
-            .selectable(on, source, LocalIndication.current, role = Role.Tab) { Events.click(click); onClick() }.padding(vertical = 4.dp),
+        Modifier.weight(1f).pressScale(source).clip(RoundedCornerShape(GlassShape.TabCorner))
+            .background(if (on) Mist else Color.Transparent)
+            .selectable(on, source, LocalIndication.current, role = Role.Tab) { Events.click(click); onClick() }
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(Modifier.background(if (on) Mist else Color.Transparent, CircleShape).padding(18.dp, 4.dp)) {
-            AppIcon(icon, color)
-        }
+        AppIcon(icon, color)
         Text(label, style = AppType.caption, color = color, maxLines = 1)
     }
 }
@@ -265,6 +367,7 @@ fun BigButton(
     kind: ButtonKind = ButtonKind.PRIMARY,
     enabled: Boolean = true,
     busy: Boolean = false,
+    corner: Dp = 16.dp,
 ) {
     val source = remember { MutableInteractionSource() }
     Button(
@@ -273,7 +376,7 @@ fun BigButton(
         modifier = modifier.pressScale(source).fillMaxWidth().heightIn(min = 54.dp)
             .then(if (busy) Modifier.semantics { contentDescription = "Please wait" } else Modifier),
         enabled = enabled && !busy,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(corner),
         border = when (kind) {
             ButtonKind.SECONDARY, ButtonKind.DANGER_LIGHT -> BorderStroke(1.dp, if (enabled) kind.content else Line)
             else -> null
@@ -601,8 +704,8 @@ fun VersionText() = Text(
 
 /** The shop's signature. Its colour runs down into whatever is below it. */
 @Composable
-private fun Footer(modifier: Modifier) = Column(
-    Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Paper, Amber))).then(modifier)
+private fun Footer() = Column(
+    Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Paper, Amber)))
         .padding(start = 20.dp, end = 20.dp, top = 40.dp, bottom = 48.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
     horizontalAlignment = Alignment.CenterHorizontally,

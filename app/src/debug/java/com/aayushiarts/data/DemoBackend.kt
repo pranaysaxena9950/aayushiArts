@@ -13,7 +13,7 @@ const val DEMO_CODE = "123456"
 /** Used only in debug builds while google-services.json is missing. Forgets everything when the app closes. */
 class DemoBackend : Backend {
     override val user = MutableStateFlow<User?>(null)
-    private val profile = MutableStateFlow(Profile())
+    private val profile = MutableStateFlow(Profile(id = 2027001))
     private val orders = MutableStateFlow(emptyList<Order>())
     private var phone = ""
 
@@ -37,7 +37,7 @@ class DemoBackend : Backend {
     override suspend fun deleteAccount(credential: PhoneAuthCredential) {
         check(credential)
         orders.value = emptyList()
-        profile.value = Profile()
+        profile.value = Profile(id = profile.value.id + 1)
         logOut()
     }
 
@@ -46,7 +46,11 @@ class DemoBackend : Backend {
     }
 
     override fun saveName(name: String, onError: () -> Unit) {
-        profile.value = profile.value.copy(name = name)
+        profile.value = profile.value.copy(name = name, status = AccountStatus.ACTIVE)
+    }
+
+    override fun saveEmail(email: String, onError: () -> Unit) {
+        profile.value = profile.value.copy(email = email)
     }
 
     override fun saveAddresses(addresses: List<Address>, onError: () -> Unit) {

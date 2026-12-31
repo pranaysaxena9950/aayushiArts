@@ -1,5 +1,11 @@
 package com.aayushiarts.data
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.delay
 import android.app.Activity
 import android.net.Uri
 import android.util.Log
@@ -24,7 +30,6 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
-import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
@@ -45,6 +50,7 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "FirebaseBackend"
 private const val DELETE_TIMEOUT_MS = 30_000L
 private const val ORDER_TIMEOUT_MS = 20_000L
+private const val FIRST_USER_ID = 2027001L
 
 // The same words are in firestore.rules.
 private const val UNPAID = "unpaid"
@@ -56,8 +62,10 @@ private const val UPLOAD_RETRY_MS = 60_000L
 
 /**
  * Firestore layout (who may read and write is in firestore.rules):
- * - users/{uid}: name, addresses
- * - orders/{order number}: one order, with the customer's uid
+ * - accounts/{uid}: userId and status of the account behind a login
+ * - users/{userId}: id, name, email, phone, addresses, status
+ * - orders/{order number}: one order, with the customer's userId and uid
+ * - counters/users: the last userId that was given out
  *
  * Designs are files in Cloud Storage, under designs/{uid}/ (see storage.rules).
  */
@@ -72,30 +80,112 @@ class FirebaseBackend(
     /** Lets "Send again" really send a second SMS to the same number. */
     private var resend: Pair<String, PhoneAuthProvider.ForceResendingToken>? = null
 
+    /** The account of the login that is open now, once it is known. */
+    @Volatile private var account: Account? = null
+    private val opening = Mutex()
+
+    /** Orders that already got their userId, so a refused one is not sent again and again. */
+    private val linked = mutableSetOf<String>()
+
     init {
         storage.maxUploadRetryTimeMillis = UPLOAD_RETRY_MS
         storage.maxOperationRetryTimeMillis = DELETE_TIMEOUT_MS
         auth.addAuthStateListener { _user.value = it.currentUser?.toUser() }
     }
 
-    override fun profile(uid: String): Flow<Profile> = callbackFlow {
-        val listener = userDoc(uid).addSnapshotListener(MetadataChanges.INCLUDE) { doc, error ->
+    override fun profile(uid: String): Flow<Profile> = flow {
+        val userId = openAccountPatiently(uid).userId
+        emitAll(combine(changes(accountDoc(uid)), changes(userDoc(userId))) { account, user ->
+            val status = AccountStatus.of(account.getString("status"))
+            this@FirebaseBackend.account = Account(uid, userId, status)
+            user.toProfile(userId, status)
+        })
+    }
+
+    private fun changes(doc: DocumentReference): Flow<DocumentSnapshot> = callbackFlow {
+        val listener = doc.addSnapshotListener { found, error ->
             if (error != null) close(error)
-            // Without internet a missing document may only mean "not downloaded yet".
-            // INCLUDE above reports it when the server later confirms that it is missing.
-            else if (doc != null && (doc.exists() || !doc.metadata.isFromCache)) trySend(doc.toProfile())
+            else if (found != null && found.exists()) trySend(found)
         }
         awaitClose { listener.remove() }
+    }
+
+    /** Keeps trying: the phone may have no internet, or somebody else took the same customer number first. */
+    private suspend fun openAccountPatiently(uid: String): Account {
+        var wait = 500L
+        while (true) {
+            try {
+                return openAccount(uid)
+            } catch (e: FirebaseException) {
+                Log.w(TAG, "Account not opened yet", e)
+            }
+            delay(wait)
+            wait = (wait * 2).coerceAtMost(60_000L)
+        }
+    }
+
+    /** Finds the account of this login. The first time, it is made and gets the next customer number. */
+    private suspend fun openAccount(uid: String): Account = opening.withLock {
+        account?.takeIf { it.uid == uid }?.let { return it }
+        val known = try {
+            accountDoc(uid).get(Source.CACHE).await().takeIf { it.exists() }
+        } catch (_: FirebaseFirestoreException) {
+            null // Not on this phone yet.
+        }
+        val found = known?.toAccount() ?: createAccount(uid)
+        account = found
+        found
+    }
+
+    private suspend fun createAccount(uid: String): Account {
+        val phone = requireUser().toUser().phone
+        // Customers from before the customer numbers have their details under the uid, and an email only in orders.
+        val email = ordersOf(uid).get(Source.SERVER).await().documents.mapNotNull { it.toOrder() }
+            .sortedByDescending { it.createdAt }.firstOrNull { it.email.isNotEmpty() }?.email.orEmpty()
+        val counter = db.collection("counters").document("users")
+        val before = db.collection("users").document(uid)
+        // When somebody else takes the number at the same moment, the rules refuse this and the next try gets a new one.
+        return db.runTransaction { change ->
+            val existing = change.get(accountDoc(uid))
+            if (existing.exists()) return@runTransaction existing.toAccount()
+            val id = (change.get(counter).getLong("last") ?: (FIRST_USER_ID - 1)) + 1
+            val old = change.get(before)
+            val name = old.getString("name").orEmpty()
+            val status = if (name.isBlank()) AccountStatus.CREATED else AccountStatus.ACTIVE
+            change.set(counter, mapOf("last" to id))
+            change.set(accountDoc(uid), mapOf("userId" to id, "status" to status.name, "createdAt" to FieldValue.serverTimestamp()))
+            change.set(
+                userDoc(id),
+                mapOf(
+                    "id" to id, "uid" to uid, "name" to name, "email" to email, "phone" to phone,
+                    "addresses" to (old.get("addresses") ?: emptyList<Any>()), "status" to status.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            if (old.exists()) change.delete(before)
+            Account(uid, id, status)
+        }.await()
     }
 
     override fun orders(uid: String): Flow<List<Order>> = callbackFlow {
         val listener = ordersOf(uid).addSnapshotListener(MetadataChanges.INCLUDE) { result, error ->
             if (error != null) close(error)
             else if (result != null && !(result.isEmpty && result.metadata.isFromCache)) {
+                if (!result.metadata.isFromCache) launch { linkOldOrders(uid, result.documents) }
                 trySend(result.documents.mapNotNull { it.toOrder() }.sortedByDescending { it.createdAt })
             }
         }
         awaitClose { listener.remove() }
+    }
+
+    /** Orders from before the customer numbers have no userId. */
+    private suspend fun linkOldOrders(uid: String, orders: List<DocumentSnapshot>) {
+        val old = orders.filter { !it.contains("userId") && it.id !in linked }
+        if (old.isEmpty()) return
+        val userId = openAccountPatiently(uid).userId
+        for (order in old) if (linked.add(order.id)) {
+            order.reference.update("userId", userId).addOnFailureListener { Log.w(TAG, "Order not linked", it) }
+        }
     }
 
     override fun sendCode(activity: Activity, phone: String): Flow<CodeEvent> = callbackFlow {
@@ -132,6 +222,9 @@ class FirebaseBackend(
             val user = requireUser()
             user.updatePhoneNumber(credential).await()
             _user.value = user.toUser()
+            // The rules compare the number with the login, so the login on this phone must be new too.
+            user.getIdToken(true).await()
+            userDoc(openAccount(user.uid).userId).update("phone", user.toUser().phone).await()
         }
     }
 
@@ -141,20 +234,46 @@ class FirebaseBackend(
             user.reauthenticate(credential).await()
             // The login goes last: without it we may no longer touch the data.
             withTimeout(DELETE_TIMEOUT_MS) {
-                deleteDesignsOf(user.uid)
-                val orders = ordersOf(user.uid).get(Source.SERVER).await().documents
-                (orders.map { it.reference } + userDoc(user.uid)).chunked(400).forEach { part ->
-                    db.batch().apply { part.forEach(::delete) }.commit().await()
+                val account = openAccount(user.uid)
+                // Already DELETED means that only the login was left behind by an earlier try.
+                if (accountDoc(user.uid).get(Source.SERVER).await().toAccount().status != AccountStatus.DELETED) {
+                    deleteDesignsOf(user.uid)
+                    val orders = ordersOf(user.uid).get(Source.SERVER).await().documents
+                    orders.map { it.reference }.chunked(400).forEach { part ->
+                        db.batch().apply { part.forEach(::delete) }.commit().await()
+                    }
+                    val status = AccountStatus.DELETED.name
+                    db.batch()
+                        .update(accountDoc(user.uid), "status", status)
+                        .update(
+                            userDoc(account.userId), "status", status, "name", "", "email", "", "phone", "",
+                            "addresses", emptyList<Any>(),
+                        )
+                        .commit().await()
                 }
                 user.delete().await()
             }
+            account = null
             _user.value = null
         }
     }
 
-    override fun logOut() = auth.signOut()
+    override fun logOut() {
+        account = null
+        auth.signOut()
+    }
 
-    override fun saveName(name: String, onError: () -> Unit) = saveUser(mapOf("name" to name), onError)
+    override fun saveName(name: String, onError: () -> Unit) {
+        val now = account
+        if (now == null || now.status != AccountStatus.CREATED) return saveUser(mapOf("name" to name), onError)
+        val active = AccountStatus.ACTIVE.name
+        db.batch()
+            .update(accountDoc(now.uid), "status", active)
+            .update(userDoc(now.userId), "name", name, "status", active)
+            .commit().reportTo(onError)
+    }
+
+    override fun saveEmail(email: String, onError: () -> Unit) = saveUser(mapOf("email" to email), onError)
 
     override fun saveAddresses(addresses: List<Address>, onError: () -> Unit) = saveUser(
         mapOf("addresses" to addresses.map {
@@ -163,15 +282,16 @@ class FirebaseBackend(
     )
 
     private fun saveUser(fields: Map<String, Any>, onError: () -> Unit) {
-        val uid = auth.currentUser?.uid ?: return onError()
-        userDoc(uid).set(fields, SetOptions.merge()).reportTo(onError)
+        val userId = account?.userId ?: return onError()
+        userDoc(userId).update(fields).reportTo(onError)
     }
 
     override suspend fun placeOrder(order: Order) {
         attempt("We could not place your order. Please try again.") {
             val doc = db.collection("orders").document(order.id)
-            val fields = order.toMap(requireUser().uid)
+            val uid = requireUser().uid
             withTimeout(ORDER_TIMEOUT_MS) {
+                val fields = order.toMap(uid, openAccount(uid).userId)
                 try {
                     // A normal write would wait on the phone without internet. A transaction fails, so we can say so.
                     db.runTransaction<Void?> { it.set(doc, fields); null }.await()
@@ -282,12 +402,19 @@ class FirebaseBackend(
 
     private fun designsOf(uid: String): StorageReference = storage.reference.child("designs").child(uid)
 
-    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun accountDoc(uid: String) = db.collection("accounts").document(uid)
+
+    private fun userDoc(userId: Long) = db.collection("users").document(userId.toString())
 
     private fun ordersOf(uid: String) = db.collection("orders").whereEqualTo("uid", uid)
 
     private fun requireUser(): FirebaseUser = auth.currentUser ?: throw UserMessage("Please log in again.")
 }
+
+/** What accounts/{uid} says. */
+private class Account(val uid: String, val userId: Long, val status: AccountStatus)
+
+private fun DocumentSnapshot.toAccount() = Account(id, getLong("userId") ?: 0, AccountStatus.of(getString("status")))
 
 private fun FirebaseUser.toUser() = User(uid, phoneNumber.orEmpty().removePrefix(COUNTRY_CODE))
 
@@ -331,15 +458,19 @@ private fun readable(e: FirebaseException, fallback: String): UserMessage {
     return UserMessage(text, e).apply { this.wrongCode = expired || wrongCode }
 }
 
-private fun DocumentSnapshot.toProfile() = Profile(
+private fun DocumentSnapshot.toProfile(userId: Long, status: AccountStatus) = Profile(
+    id = userId,
     name = getString("name").orEmpty(),
+    email = getString("email").orEmpty(),
+    status = status,
     addresses = maps("addresses").map {
         Address(it.text("label"), it.text("line"), it.text("city"), it.text("pin"), it.text("state"))
     },
 )
 
-private fun Order.toMap(uid: String): Map<String, Any> = mapOf(
+private fun Order.toMap(uid: String, userId: Long): Map<String, Any> = mapOf(
     "uid" to uid,
+    "userId" to userId,
     "productId" to productId,
     "title" to title,
     "sizeText" to sizeText,

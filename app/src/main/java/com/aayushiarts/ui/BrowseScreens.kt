@@ -1,5 +1,6 @@
 package com.aayushiarts.ui
 
+import com.aayushiarts.ui.theme.MutedOnGlass
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -227,13 +228,25 @@ fun ProductsScreen(
     onLogIn: () -> Unit,
     onAsk: (String) -> Unit,
     navBar: @Composable () -> Unit,
-) = Page(gap = 12.dp, bottom = navBar) {
+) {
     var query by rememberSaveable { mutableStateOf("") }
+    Page(gap = 12.dp, bottom = navBar, top = { SearchBar(query) { query = it } }) {
+        Products(query, loggedIn, onProduct, onLogIn, onAsk) { query = "" }
+    }
+}
+
+@Composable
+private fun Products(
+    query: String,
+    loggedIn: Boolean,
+    onProduct: (Product) -> Unit,
+    onLogIn: () -> Unit,
+    onAsk: (String) -> Unit,
+    onClear: () -> Unit,
+) {
     val results = Catalog.search(query)
     val searching = query.isNotBlank()
-
     Text(if (searching) "Search" else "All products", Modifier.semantics { heading() }, style = AppType.title)
-    SearchBar(query) { query = it }
 
     if (results.isEmpty()) {
         EmptyState(
@@ -241,9 +254,9 @@ fun ProductsScreen(
             "We may still be able to print it. Ask us on WhatsApp.",
         ) {
             BigButton("Ask on WhatsApp", Click.ASK_ON_WHATSAPP, { onAsk(query.trim()) }, kind = ButtonKind.WHATSAPP)
-            BigButton("See all products", Click.SEE_ALL_PRODUCTS, { query = "" }, kind = ButtonKind.SECONDARY)
+            BigButton("See all products", Click.SEE_ALL_PRODUCTS, onClear, kind = ButtonKind.SECONDARY)
         }
-        return@Page
+        return
     }
     if (searching) {
         Text(if (results.size == 1) "1 product" else "${results.size} products", style = AppType.small, color = Muted)
@@ -267,22 +280,26 @@ fun ProductsScreen(
     }
 }
 
+/** Glass search bar that stays at the top. */
 @Composable
 private fun SearchBar(query: String, onChange: (String) -> Unit) {
+    val corner = 28.dp
     OutlinedTextField(
         value = query,
         onValueChange = { onChange(it.take(60)) },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search products" },
-        placeholder = { Text("Search cards, T-shirts, mugs…", style = AppType.body, color = Muted, maxLines = 1) },
-        leadingIcon = { AppIcon(R.drawable.ic_search, Muted, 22.dp) },
+        modifier = Modifier.padding(start = GlassShape.Margin, end = GlassShape.Margin, top = 4.dp, bottom = 8.dp)
+            .fillMaxWidth().glass(corner).semantics { contentDescription = "Search products" },
+        placeholder = { Text("Search cards, T-shirts, mugs…", style = AppType.body, color = MutedOnGlass, maxLines = 1) },
+        leadingIcon = { AppIcon(R.drawable.ic_search, MutedOnGlass, 22.dp) },
         trailingIcon = if (query.isEmpty()) null else {
-            { IconButton({ Events.click(Click.CLEAR_SEARCH); onChange("") }) { AppIcon(R.drawable.ic_close, Muted, 20.dp, "Clear search") } }
+            { IconButton({ Events.click(Click.CLEAR_SEARCH); onChange("") }) { AppIcon(R.drawable.ic_close, MutedOnGlass, 20.dp, "Clear search") } }
         },
         singleLine = true,
         textStyle = AppType.body,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(corner),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Surface, unfocusedContainerColor = Surface, unfocusedBorderColor = Line,
+            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+            unfocusedBorderColor = Color.Transparent,
         ),
     )
 }

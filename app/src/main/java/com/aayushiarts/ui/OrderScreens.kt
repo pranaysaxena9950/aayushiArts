@@ -91,6 +91,8 @@ fun OptionsScreen(
                 BigButton("Continue", Click.CONTINUE, onContinue, Modifier.weight(1f), enabled = quote != null && designReady)
             }
         }
+    }, sheetOpen = showPrice && quote != null, onSheetClose = { showPrice = false }, sheet = {
+        if (quote != null) PriceDetails(draft, quote)
     }) {
         Row(
             Modifier.fillMaxWidth().background(look.tint, RoundedCornerShape(20.dp)).padding(16.dp, 14.dp),
@@ -193,7 +195,6 @@ fun OptionsScreen(
             }
         }
     }
-    if (showPrice && quote != null) PriceSheet(draft, quote) { showPrice = false }
 }
 
 private fun areaText(draft: Draft): String {
@@ -328,7 +329,7 @@ fun ReadyScreen(
 ) = Page(gap = 20.dp, bottom = {
     Actions {
         BigButton("See my orders", Click.MY_ORDERS, onOrders)
-        TextLink("Back to home", Click.BACK_TO_HOME, onHome)
+        TextLink("Back to home", Click.BACK_TO_HOME, onHome, color = TextDark)
     }
 }) {
     StatusIcon(R.drawable.ic_check, Leaf, SuccessGreen)
@@ -362,9 +363,9 @@ fun PaymentResultScreen(
             else {
                 val amount = rupees(method.payNow(order.quote.total))
                 BigButton(if (result.failed) "Try again, pay $amount" else "Pay $amount", Click.PAY_NOW, { onPay(method) }, busy = paying)
-                TextLink("Pay later", Click.PAY_LATER, onOrder)
+                TextLink("Pay later", Click.PAY_LATER, onOrder, color = TextDark)
             }
-            if (result.mayBePaid) TextLink("Back to home", Click.BACK_TO_HOME, onHome)
+            if (result.mayBePaid) TextLink("Back to home", Click.BACK_TO_HOME, onHome, color = TextDark)
         }
     }) {
         if (result.failed) StatusIcon(R.drawable.ic_close, Rose, ErrorRed) else StatusIcon(R.drawable.ic_clock, Amber, TextDark)
@@ -458,6 +459,11 @@ fun OrderDetailsScreen(
             )
             else BigButton("Order again", Click.ORDER_AGAIN, onAgain, kind = ButtonKind.SECONDARY)
         }
+    }, sheetOpen = askCancel && order.canCancel, onSheetClose = { askCancel = false }, sheet = {
+        CancelQuestion(order, onKeep = { askCancel = false }) {
+            askCancel = false
+            onCancel()
+        }
     }) {
         Row(
             Modifier.fillMaxWidth().background(look.tint, RoundedCornerShape(20.dp)).padding(16.dp, 14.dp)
@@ -486,12 +492,6 @@ fun OrderDetailsScreen(
                 "Cancel order", Click.CANCEL_ORDER, { askCancel = true }, kind = ButtonKind.DANGER_LIGHT, busy = cancelling,
                 enabled = !paying,
             )
-        }
-    }
-    if (askCancel && order.canCancel) {
-        CancelDialog(order, onKeep = { askCancel = false }) {
-            askCancel = false
-            onCancel()
         }
     }
 }

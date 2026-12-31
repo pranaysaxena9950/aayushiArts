@@ -1,5 +1,6 @@
 package com.aayushiarts.ui
 
+import com.aayushiarts.ui.theme.MutedOnGlass
 import com.aayushiarts.data.ShopInfo
 import com.aayushiarts.data.PayMethod
 import com.aayushiarts.data.OrderStatus
@@ -19,12 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +50,6 @@ import com.aayushiarts.ui.theme.Ink
 import com.aayushiarts.ui.theme.Line
 import com.aayushiarts.ui.theme.Mist
 import com.aayushiarts.ui.theme.Muted
-import com.aayushiarts.ui.theme.Paper
 import com.aayushiarts.ui.theme.Surface
 
 // Parts of the options screen: the total with its price details, and uploading a design.
@@ -95,13 +92,13 @@ fun PaidRows(order: Order) {
 fun TotalButton(quote: Quote?, onClick: () -> Unit) {
     val focus = LocalFocusManager.current
     Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).clickable(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(
             enabled = quote != null, onClickLabel = "See price details", role = Role.Button,
         ) {
             Events.click(Click.PRICE_DETAILS)
             focus.clearFocus()
             onClick()
-        }.padding(4.dp),
+        }.padding(8.dp, 4.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             RollingText(quote?.let { rupees(it.total) } ?: "–", AppType.title)
@@ -111,31 +108,22 @@ fun TotalButton(quote: Quote?, onClick: () -> Unit) {
         }
         Text(
             if (quote != null && quote.gst > 0) "Total with GST" else "Estimated total",
-            style = AppType.caption, color = Muted,
+            style = AppType.caption, color = MutedOnGlass,
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** For the sheet of a [Page]. */
 @Composable
-fun PriceSheet(draft: Draft, quote: Quote, onClose: () -> Unit) = ModalBottomSheet(
-    onDismissRequest = onClose,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    containerColor = Paper,
-) {
-    Column(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column {
-            Text("Price details", Modifier.semantics { heading() }, style = AppType.title)
-            Text(
-                (listOf(draft.product.name, draft.sizeText) + draft.choices.map { it.label }).joinToString(", "),
-                style = AppType.small, color = Muted,
-            )
-        }
-        PriceCard(quote)
+fun PriceDetails(draft: Draft, quote: Quote) {
+    Column(Modifier.padding(horizontal = 6.dp)) {
+        Text("Price details", Modifier.semantics { heading() }, style = AppType.title)
+        Text(
+            (listOf(draft.product.name, draft.sizeText) + draft.choices.map { it.label }).joinToString(", "),
+            style = AppType.small, color = MutedOnGlass,
+        )
     }
+    PriceCard(quote)
 }
 
 /** Button to choose files, and the list of files with their progress. */

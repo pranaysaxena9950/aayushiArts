@@ -32,12 +32,14 @@ interface Backend {
     suspend fun logIn(credential: PhoneAuthCredential)
     suspend fun changePhone(credential: PhoneAuthCredential)
 
-    /** Deletes the customer's designs, orders, profile and login, in that order. */
+    /** Deletes the customer's designs, orders, details and login. Only the customer number stays, as DELETED. */
     suspend fun deleteAccount(credential: PhoneAuthCredential)
     fun logOut()
 
     // Saved on the phone at once and sent when there is internet, so these don't wait.
+    /** The first name makes the account ACTIVE. */
     fun saveName(name: String, onError: () -> Unit)
+    fun saveEmail(email: String, onError: () -> Unit)
     fun saveAddresses(addresses: List<Address>, onError: () -> Unit)
 
     /**

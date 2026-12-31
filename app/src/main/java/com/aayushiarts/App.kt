@@ -307,8 +307,8 @@ private fun Screen(route: String, vm: AppViewModel) {
         Route.EDIT_PROFILE -> {
             val u = user
             val p = profile
-            if (u != null && p != null) EditProfileScreen(u, p, vm.busy, vm.error, vm::back) { name, phone ->
-                vm.saveDetails(activity, name, phone)
+            if (u != null && p != null) EditProfileScreen(u, p, vm.busy, vm.error, vm::back) { name, email, phone ->
+                vm.saveDetails(activity, name, email, phone)
             }
         }
         Route.DELETE -> user?.let { u ->

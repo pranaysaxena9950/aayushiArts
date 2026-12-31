@@ -1,5 +1,6 @@
 package com.aayushiarts.ui
 
+import com.aayushiarts.ui.theme.MutedOnGlass
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -139,6 +140,7 @@ fun ProfileScreen(
             Column(Modifier.weight(1f)) {
                 if (profile != null) Text(profile.name, style = AppType.heading)
                 Text(showPhone(user.phone), style = AppType.body, color = Muted)
+                if (profile != null && profile.id > 0) Text("Customer ID ${profile.id}", style = AppType.small, color = Muted)
             }
             if (profile != null) SmallButton("Edit", Click.EDIT_DETAILS, onEdit, Surface)
         }
@@ -222,19 +224,23 @@ fun EditProfileScreen(
     busy: Boolean,
     error: String?,
     onBack: () -> Unit,
-    onSave: (name: String, phone: String) -> Unit,
+    onSave: (name: String, email: String, phone: String) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(profile.name) }
+    var email by rememberSaveable { mutableStateOf(profile.email) }
     var phone by rememberSaveable { mutableStateOf(user.phone) }
+    // Not everybody has an email before the first order.
+    val emailValid = email.isBlank() || Validation.email(email.trim())
     Page("Edit your details", onBack, bottom = {
         BottomBar {
             BigButton(
-                "Save details", Click.SAVE_DETAILS, { onSave(name.trim(), phone) },
-                enabled = name.isNotBlank() && Validation.phone(phone), busy = busy,
+                "Save details", Click.SAVE_DETAILS, { onSave(name.trim(), email.trim(), phone) },
+                enabled = name.isNotBlank() && emailValid && Validation.phone(phone), busy = busy,
             )
         }
     }) {
         Field("Full name", name, { name = it }, hint = "Your name")
+        EmailField(email, { email = it })
         PhoneField(phone, { phone = it }, last = true)
         Text(
             "You log in with this mobile number. To change it, we send a code to the new number.",
@@ -297,7 +303,7 @@ fun LoginScreen(
             Text(
                 "By continuing, you agree to our Privacy policy.",
                 Modifier.clip(RoundedCornerShape(8.dp)).clickable { Events.click(Click.PRIVACY); onPrivacy() }.padding(8.dp),
-                style = AppType.small, color = Muted, textAlign = TextAlign.Center,
+                style = AppType.small, color = MutedOnGlass, textAlign = TextAlign.Center,
             )
         }
     }) {
@@ -434,7 +440,7 @@ fun WelcomeScreen(profile: Profile?, onName: (String) -> Unit, onDone: () -> Uni
     Page(gap = 12.dp, bottom = {
         if (state == Welcome.ASK_NAME) Actions {
             BigButton("Continue", Click.SAVE_NAME, { onName(name.trim()) }, enabled = name.isNotBlank())
-            TextLink("Skip for now", Click.SKIP_NAME, onDone)
+            TextLink("Skip for now", Click.SKIP_NAME, onDone, color = TextDark)
         }
     }) {
         SuccessMark(Modifier.align(Alignment.CenterHorizontally).padding(top = 24.dp))
@@ -490,6 +496,7 @@ fun DeleteScreen(phone: String, busy: Boolean, error: String?, onBack: () -> Uni
                 "Orders you already placed will still be printed. To cancel one, do it in My orders first.",
                 R.drawable.ic_note,
             )
+            Item("We keep your customer ID, without your details, so that nobody else gets it.", R.drawable.ic_note)
             Item("We may keep bills that the law asks us to keep.", R.drawable.ic_note)
         }
         if (error != null) ErrorText(error)
@@ -531,7 +538,7 @@ fun AboutScreen(onBack: () -> Unit) = Page("About Aayushi Arts", onBack, footer 
 @Composable
 fun PrivacyScreen(onBack: () -> Unit) = Page("Privacy policy", onBack) {
     for ((title, text) in listOf(
-        "What we save" to "Your mobile number, name, email, delivery addresses, orders and the designs you upload.",
+        "What we save" to "Your customer ID, mobile number, name, email, delivery addresses, orders and the designs you upload.",
         "How you use the app" to "We count which pages are opened and which buttons are tapped, with Google Analytics. " +
             "Your name, mobile number, email, address and anything you type are never part of this count. It helps us make " +
             "the app better, and is not used for ads.",
@@ -544,7 +551,7 @@ fun PrivacyScreen(onBack: () -> Unit) = Page("Privacy policy", onBack) {
         "Who can see it" to "Only you and Aayushi Arts. We share your name, mobile number and address with the " +
             "courier that delivers your order. We do not sell your details.",
         "Delete your details" to "Open Profile and choose Delete account. This removes your login, name, email, addresses, " +
-            "order list and uploaded designs. We may keep bills that the law asks us to keep, and WhatsApp chats stay in WhatsApp.",
+            "order list and uploaded designs. Your customer ID stays, without your details. We may keep bills that the law asks us to keep, and WhatsApp chats stay in WhatsApp.",
         "Questions" to "Message us from Help on WhatsApp in your profile.",
     )) {
         Section(title) { Text(text, style = AppType.body, color = Muted) }

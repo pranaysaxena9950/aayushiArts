@@ -1,5 +1,7 @@
 package com.aayushiarts.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +46,6 @@ import com.aayushiarts.ui.theme.Leaf
 import com.aayushiarts.ui.theme.Line
 import com.aayushiarts.ui.theme.Muted
 import com.aayushiarts.ui.theme.NightBlue
-import com.aayushiarts.ui.theme.Paper
 import com.aayushiarts.ui.theme.Rose
 import com.aayushiarts.ui.theme.Sky
 import com.aayushiarts.ui.theme.Surface
@@ -153,31 +153,26 @@ private fun StepLine(visible: Boolean, filled: () -> Float, modifier: Modifier) 
     },
 )
 
-/** Says what happens to the money before the customer decides. */
+/** Says what happens to the money before the customer decides. For the sheet of a [Page]. */
 @Composable
-fun CancelDialog(order: Order, onKeep: () -> Unit, onCancel: () -> Unit) = AlertDialog(
-    onDismissRequest = onKeep,
-    containerColor = Paper,
-    title = { Text("Cancel this order?", style = AppType.title) },
-    text = {
+fun CancelQuestion(order: Order, onKeep: () -> Unit, onCancel: () -> Unit) {
+    // The status changes while the sheet closes. The text must not.
+    val status = remember { order.status }
+    Column(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(8.dp)) {
+        Text("Cancel this order?", Modifier.semantics { heading() }, style = AppType.title)
         Text(
-            if (order.status == OrderStatus.UNPAID) {
-                "This order is not paid yet, so you can cancel it free."
-            } else if (order.status == OrderStatus.PLACED) {
-                "We have not confirmed this order yet, so you can cancel it free. Anything you paid is refunded in full."
-            } else {
-                "This order is already confirmed. If you cancel it now, you will not get a refund."
+            when (status) {
+                OrderStatus.UNPAID -> "This order is not paid yet, so you can cancel it free."
+                OrderStatus.PLACED ->
+                    "We have not confirmed this order yet, so you can cancel it free. Anything you paid is refunded in full."
+                else -> "This order is already confirmed. If you cancel it now, you will not get a refund."
             },
             style = AppType.body, color = TextDark,
         )
-    },
-    confirmButton = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton(
-                if (order.status in setOf(OrderStatus.UNPAID, OrderStatus.PLACED)) "Cancel order" else "Cancel without refund",
-                Click.CONFIRM_CANCEL_ORDER, onCancel, kind = ButtonKind.DANGER,
-            )
-            BigButton("Keep order", Click.KEEP_ORDER, onKeep, kind = ButtonKind.SECONDARY)
-        }
-    },
-)
+    }
+    BigButton(
+        if (status in setOf(OrderStatus.UNPAID, OrderStatus.PLACED)) "Cancel order" else "Cancel without refund",
+        Click.CONFIRM_CANCEL_ORDER, onCancel, kind = ButtonKind.DANGER, corner = GlassShape.SheetButtonCorner,
+    )
+    BigButton("Keep order", Click.KEEP_ORDER, onKeep, kind = ButtonKind.SECONDARY, corner = GlassShape.SheetButtonCorner)
+}

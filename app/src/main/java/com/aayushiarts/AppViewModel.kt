@@ -1,5 +1,6 @@
 package com.aayushiarts
 
+import com.aayushiarts.data.AccountStatus
 import android.content.Context
 import com.aayushiarts.data.OrderStatus
 import com.aayushiarts.data.PayMethod
@@ -172,6 +173,15 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch {
             user.collect { if (it == null) closePrivateScreens() }
         }
+        viewModelScope.launch {
+            profile.collect {
+                // While the customer deletes the account, the login must stay open until the end.
+                if (it?.status == AccountStatus.DELETED && !finishing) {
+                    logOut()
+                    notice = "This account is closed. Please message us on WhatsApp."
+                }
+            }
+        }
     }
 
     // ---- moving between screens
@@ -309,7 +319,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             val filled = copy(
                 name = name.ifEmpty { profile?.name.orEmpty() },
                 phone = phone.ifEmpty { user.phone },
-                email = email.ifEmpty { lastEmail },
+                email = email.ifEmpty { profile?.email.orEmpty() }.ifEmpty { lastEmail },
             )
             val address = profile?.addresses?.firstOrNull()
             if (address != null && line.isEmpty() && city.isEmpty() && pin.isEmpty() && state.isEmpty()) {
@@ -377,6 +387,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         // The first order fills an empty profile, so nothing has to be typed next time.
         val profile = profile.value
         if (profile != null && profile.name.isEmpty()) backend.saveName(order.name, ::saveFailed)
+        if (profile != null && profile.email.isEmpty()) backend.saveEmail(order.email, ::saveFailed)
         if (profile != null && profile.addresses.isEmpty() && draft.courier) {
             backend.saveAddresses(listOf(draft.address), ::saveFailed)
         }
@@ -494,9 +505,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Goes on to where the customer was before logging in. */
     fun welcomeDone() = setStack(stack.value - Route.WELCOME)
 
-    fun saveDetails(activity: Activity, name: String, phone: String) {
+    fun saveDetails(activity: Activity, name: String, email: String, phone: String) {
         val user = user.value ?: return
         if (name != profile.value?.name) backend.saveName(name, ::saveFailed)
+        if (email != profile.value?.email) backend.saveEmail(email, ::saveFailed)
         if (phone == user.phone) back() else requestCode(activity, phone, CodePurpose.CHANGE_PHONE)
     }
 

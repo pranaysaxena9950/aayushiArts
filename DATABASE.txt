@@ -1,0 +1,73 @@
+AAYUSHI ARTS - WHAT IS IN THE DATABASE
+======================================
+
+Open https://console.firebase.google.com > aayushi-arts >
+Firestore Database > Data. You see these tables:
+
+
+1. users        one entry for each customer
+-------------------------------------------
+The entry is named after the customer ID: 2027001, 2027002, 2027003 ...
+
+   id           the customer ID
+   name
+   email        filled in with the first order, or in Edit your details
+   phone        10 digits, without +91
+   addresses    up to 10 saved addresses
+   status       CREATED, ACTIVE or DELETED (same as in accounts)
+   createdAt    when the customer first logged in
+   uid          the technical login number from Firebase. Do not change it.
+
+
+2. accounts     the status of each login
+----------------------------------------
+The entry is named after the technical login number (uid).
+
+   userId       the customer ID. Links to users.
+   status       CREATED   logged in, but gave no name yet
+                ACTIVE    gave a name
+                DELETED   the customer deleted the account, or you closed it
+   createdAt
+
+The app looks here first. When the status is DELETED, the app logs out and says
+"This account is closed. Please message us on WhatsApp."
+
+
+3. orders       one entry for each order
+----------------------------------------
+The entry is named after the order number, for example AA-261228-ABCDE.
+
+   userId       the customer ID. Links to users.
+   status       see ORDER_STATUS.txt
+   The other fields are the product, price, address and payment.
+   The name, phone and address are kept as they were when ordering.
+
+To see all orders of one customer: click the filter button next to "orders",
+field userId, "is equal to", type number, then the customer ID.
+
+
+4. counters     do not change this
+----------------------------------
+users > last is the last customer ID that was given out.
+If you change it, two customers can't be kept apart, or nobody can sign up.
+
+
+GOOD TO KNOW
+------------
+- A customer gets an ID at the first login. IDs are never used twice.
+- You can't choose who gets 2027001. It goes to the first login after the new
+  rules are published. Your own or the test number may get it.
+- Customers and orders from before this change get their ID by themselves, when
+  the customer opens the new app. Nothing is lost.
+- When a customer deletes the account, the name, email, phone, addresses, designs
+  and ORDERS are deleted. Only the ID stays, with status DELETED. If the same
+  person logs in again, they get a new ID.
+
+
+TO CLOSE AN ACCOUNT YOURSELF
+----------------------------
+1. In users, open the customer ID and copy the "uid".
+2. In accounts, open the entry with that uid.
+3. Change status to DELETED and click Update.
+4. Do the same with status in users.
+To open it again, change both back to ACTIVE.

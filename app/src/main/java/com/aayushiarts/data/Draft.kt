@@ -27,11 +27,13 @@ data class Draft(
     val courier: Boolean = true,
     val name: String = "",
     val phone: String = "",
+    val email: String = "",
     val line: String = "",
     val city: String = "",
     val pin: String = "",
     val state: String = "",
     val notes: String = "",
+    val payMethod: PayMethod = PayMethod.FULL,
 ) : Parcelable {
 
     val product: Product get() = Catalog.find(productId) ?: Catalog.products.first()
@@ -93,8 +95,11 @@ data class Draft(
     val addressValid
         get() = line.isNotBlank() && city.isNotBlank() && state.isNotBlank() && Validation.pinCode(pin)
 
+    /** "I have a design" needs at least one uploaded file before the order can be placed. */
+    val hasDesign get() = needsDesign || designFiles.isNotEmpty()
+
     val detailsValid
-        get() = name.isNotBlank() && Validation.phone(phone) && (!courier || addressValid)
+        get() = name.isNotBlank() && Validation.phone(phone) && Validation.email(email.trim()) && (!courier || addressValid)
 
     val address get() = Address("Home", line.trim(), city.trim(), pin, state.trim())
 
@@ -120,9 +125,12 @@ data class Draft(
             gstPercent = quote.gstPercent,
             name = name.trim(),
             phone = phone,
+            email = email.trim(),
             address = if (courier) address.oneLine else "",
             notes = notes.trim(),
             createdAt = now,
+            payMethod = payMethod,
+            payNow = payMethod.payNow(quote.total),
         )
     }
 

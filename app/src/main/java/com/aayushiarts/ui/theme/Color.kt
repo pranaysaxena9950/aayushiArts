@@ -24,5 +24,12 @@ val Sky = Color(0xFFE1E8FB)
 val Lilac = Color(0xFFECE3FA)
 val Leaf = Color(0xFFDFF1E3)
 val ErrorRed = Color(0xFFB00020)
-val WhatsAppGreen = Color(0xFF0E7A41)
+/** For everything that went well. */
+val SuccessGreen = Color(0xFF0E7A41)
+val WhatsAppGreen = SuccessGreen
 val Disabled = Color(0xFFE3D7CE)
+
+/** The white in the glass. Less than this, and text over a dark picture is hard to read (see GlassContrastTest). */
+val GlassTint = Color(0xFFFFFFFF).copy(alpha = 0.68f)
+/** [Muted] for text and icons on glass, where the background can be darker. */
+val MutedOnGlass = Color(0xFF4A372D)

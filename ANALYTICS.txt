@@ -1,0 +1,41 @@
+AAYUSHI ARTS - SEE THE APP EVENTS IN FIREBASE
+=============================================
+
+The app sends its events and Google accepts them (checked on 28 December 2026).
+If you see nothing, do these steps in order.
+
+
+STEP 1. TURN ON GOOGLE ANALYTICS
+--------------------------------
+[ ] 1. Open https://console.firebase.google.com on the computer.
+[ ] 2. Click the project aayushi-arts.
+[ ] 3. Click the gear icon at the top left > Project settings.
+[ ] 4. Click the "Integrations" tab.
+[ ] 5. Find "Google Analytics".
+       If the button says "Enable": click it, choose or create an
+       Analytics account, choose India, and finish.
+       If it says "Manage" or "View": it is already on. Go to step 2.
+[ ] 6. If Firebase offers a new google-services.json, download it and
+       replace the old one in this folder:
+       C:\Users\prana\AndroidStudioProjects\AayushiArts\app
+       Then tell Claude, so the app can be built again.
+
+Events from before Analytics was turned on may never show up.
+
+
+STEP 2. SEE EVENTS NOW (TEST PHONE ONLY)
+----------------------------------------
+[ ] 1. In Firebase, open Analytics > DebugView in the menu on the left.
+[ ] 2. If there is a "Debug device" list at the top, choose the phone.
+[ ] 3. Open the app on the phone and tap around.
+[ ] 4. After some seconds you see names like aayushiarts_page_home.
+
+Your phone is already in this test mode. It ends when the phone restarts.
+
+
+STEP 3. NORMAL REPORTS
+----------------------
+Analytics > Events (or Dashboard) can take up to 24 hours to show new events.
+This is normal. The Realtime page is faster.
+
+All event names are in EVENTS.txt.

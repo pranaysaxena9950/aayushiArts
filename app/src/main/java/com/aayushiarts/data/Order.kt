@@ -26,11 +26,26 @@ data class Order(
     val gstPercent: Int,
     val name: String,
     val phone: String,
+    /** Where the design is sent for approval. Blank for orders from before it was asked. */
+    val email: String,
     /** Blank when the customer picks up from the shop. */
     val address: String,
     val notes: String,
     val createdAt: Long,
+    val status: OrderStatus = OrderStatus.UNPAID,
+    /** Null for orders from before online payment. */
+    val payMethod: PayMethod? = null,
+    /** What is paid online, in paise. The rest is paid on delivery. */
+    val payNow: Long = 0,
+    /** The Razorpay payment number. Blank until it is paid. */
+    val paymentId: String = "",
+    /** How far the order was when the customer cancelled it. Null when the shop cancelled it. */
+    val cancelledFrom: OrderStatus? = null,
 ) {
+    val canCancel get() = status != OrderStatus.DELIVERED && status != OrderStatus.CANCELLED
+
+    val payLater get() = quote.total - payNow
+
     val quote get() = Quote(printingPaise, designPaise, deliveryPaise, gstPercent)
 
     val designText
@@ -40,30 +55,6 @@ data class Order(
             designFiles.size == 1 -> "1 file uploaded"
             else -> "${designFiles.size} files uploaded"
         }
-
-    /** The text sent on WhatsApp. */
-    fun message(): String = buildList {
-        add("*New order $id*")
-        add("$title: $sizeText")
-        specs.forEach { (name, value) -> add("$name: $value") }
-        if (designFiles.isEmpty()) {
-            add("Design: " + if (needsDesign) "Please design it for me" else "I will send my design")
-        } else {
-            add("Design files:")
-            designFiles.forEach { add("${it.name}: ${it.url}") }
-        }
-        add("")
-        add("Printing: ${rupees(printingPaise)}")
-        if (needsDesign) add("Design: ${rupees(designPaise)}")
-        if (courier) add("Courier: ${rupees(deliveryPaise)}")
-        if (quote.gst > 0) add("GST $gstPercent%: ${rupees(quote.gst)}")
-        add("*Estimated total: ${rupees(quote.total)}*")
-        add("")
-        add("Name: $name")
-        add("Mobile: ${showPhone(phone)}")
-        add(if (courier) "Deliver to: $address" else "Pick up from shop")
-        if (notes.isNotBlank()) add("Notes: $notes")
-    }.joinToString("\n")
 
     companion object {
         // No 0/O or 1/I, so the number is easy to read out on a call.

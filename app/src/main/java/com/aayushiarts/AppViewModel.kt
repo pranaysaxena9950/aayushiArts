@@ -1,5 +1,9 @@
 package com.aayushiarts
 
+import com.aayushiarts.data.AccountStatus
+import android.content.Context
+import com.aayushiarts.data.OrderStatus
+import com.aayushiarts.data.PayMethod
 import android.app.Activity
 import android.app.Application
 import android.net.Uri
@@ -36,6 +40,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Screen names used in [AppViewModel.stack]. */
@@ -48,6 +54,8 @@ object Route {
     const val DETAILS = "details"
     const val REVIEW = "review"
     const val READY = "ready"
+    const val PAYMENT_FAILED = "paymentFailed"
+    const val PAYMENT_PENDING = "paymentPending"
     const val LOGIN = "login"
     const val CODE = "code"
     const val WELCOME = "welcome"
@@ -69,7 +77,7 @@ object Route {
     fun isTab(route: String) = route in setOf(HOME, PRODUCTS, ORDERS, PROFILE)
 
     /** These show prices or personal details, so they close when the customer is logged out. */
-    fun needsLogin(route: String) = route in setOf(WELCOME, DETAILS, REVIEW, READY, EDIT_PROFILE, DELETE) ||
+    fun needsLogin(route: String) = route in setOf(WELCOME, DETAILS, REVIEW, READY, PAYMENT_FAILED, PAYMENT_PENDING, EDIT_PROFILE, DELETE) ||
         route.startsWith(ORDER) || route.startsWith(ADDRESS)
 }
 
@@ -95,6 +103,17 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     val codePhone: StateFlow<String> = saved.getStateFlow(CODE_PHONE, "")
     val codePurpose: StateFlow<CodePurpose> = saved.getStateFlow(CODE_PURPOSE, CodePurpose.LOG_IN)
     val lastOrderId: StateFlow<String> = saved.getStateFlow(LAST_ORDER, "")
+
+    /** For the failed and the pending payment page. */
+    val result: StateFlow<PaymentResult> = saved.getStateFlow(RESULT, PaymentResult.NOT_PAID)
+    val resultOrder: StateFlow<String> = saved.getStateFlow(RESULT_ORDER, "")
+    val resultPayment: StateFlow<String> = saved.getStateFlow(RESULT_PAYMENT, "")
+
+    private val payments = app.getSharedPreferences("payments", Context.MODE_PRIVATE)
+
+    /** Orders that say unpaid, although money may have been taken for them. */
+    var mayBePaid by mutableStateOf(payments.getStringSet(MAY_BE_PAID, null).orEmpty().toSet())
+        private set
 
     /** The order being filled in. Not a flow: text boxes lose letters when their text comes back late. */
     var draft by mutableStateOf(saved.get<Draft>(DRAFT))
@@ -154,6 +173,15 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch {
             user.collect { if (it == null) closePrivateScreens() }
         }
+        viewModelScope.launch {
+            profile.collect {
+                // While the customer deletes the account, the login must stay open until the end.
+                if (it?.status == AccountStatus.DELETED && !finishing) {
+                    logOut()
+                    notice = "This account is closed. Please message us on WhatsApp."
+                }
+            }
+        }
     }
 
     // ---- moving between screens
@@ -172,8 +200,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     fun back() {
-        // Logging in or deleting can't be stopped half way.
-        if (finishing) return
+        // Logging in, deleting or placing an order can't be stopped half way.
+        if (finishing || placing || confirming) return
         clearError()
         stopCode()
         if (stack.value.size > 1) setStack(stack.value.dropLast(1))
@@ -217,6 +245,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     @JvmName("storeDraft") // "setDraft" is already taken by the property.
     private fun setDraft(value: Draft?) {
+        if (value != draft) saved.remove<String>(ORDER_ID)
         draft = value
         saved[DRAFT] = value
     }
@@ -278,12 +307,20 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         files.filter { it !in used }.forEach(backend::deleteDesign)
     }
 
+    /** The email address of the newest order, so it is typed only once. */
+    private val lastEmail
+        get() = (orders.value as? OrdersState.Loaded)?.orders?.firstOrNull { it.email.isNotEmpty() }?.email.orEmpty()
+
     /** Opens step 2 with the saved name, number and address already filled in. */
     fun continueToDetails() {
         val user = user.value ?: return go(Route.LOGIN)
         val profile = profile.value
         editDraft {
-            val filled = copy(name = name.ifEmpty { profile?.name.orEmpty() }, phone = phone.ifEmpty { user.phone })
+            val filled = copy(
+                name = name.ifEmpty { profile?.name.orEmpty() },
+                phone = phone.ifEmpty { user.phone },
+                email = email.ifEmpty { profile?.email.orEmpty() }.ifEmpty { lastEmail },
+            )
             val address = profile?.addresses?.firstOrNull()
             if (address != null && line.isEmpty() && city.isEmpty() && pin.isEmpty() && state.isEmpty()) {
                 filled.with(address)
@@ -292,28 +329,174 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         go(Route.DETAILS)
     }
 
-    /** Saves the order and returns it, ready to be sent on WhatsApp. */
-    fun placeOrder(): Order? {
-        val draft = draft ?: return null
-        if (user.value == null || (uploading && !draft.needsDesign)) return null
-        val order = draft.toOrder(Order.newId(), System.currentTimeMillis()) ?: return null
-        val onError = { notice = "This order was not saved in My orders. Please send it on WhatsApp." }
-        backend.placeOrder(order, onError)
+    var cancelling by mutableStateOf(false)
+        private set
+
+    fun cancelOrder(order: Order) {
+        if (cancelling) return
+        cancelling = true
+        viewModelScope.launch {
+            try {
+                backend.cancelOrder(order)
+            } catch (e: UserMessage) {
+                notice = e.message
+            } finally {
+                cancelling = false
+            }
+        }
+    }
+
+    /** The order is being saved, or another way to pay. */
+    var placing by mutableStateOf(false)
+        private set
+
+    /** Paid, and being marked as placed. */
+    var confirming by mutableStateOf(false)
+        private set
+
+    /** An order whose payment page must be opened now. */
+    var toPay by mutableStateOf<Order?>(null)
+        private set
+
+    /** For the thank you page, which opens a moment before the order is back from the server. */
+    var placedOrder by mutableStateOf<Order?>(null)
+        private set
+
+    /** Saves the order as not paid yet, and opens the payment page. */
+    fun placeOrder() {
+        val draft = draft ?: return
+        if (placing || user.value == null || !draft.hasDesign || (uploading && !draft.needsDesign)) return
+        // The number is kept until something in the order changes, so pressing again can't order twice.
+        val id = saved[ORDER_ID] ?: Order.newId().also { saved[ORDER_ID] = it }
+        val order = draft.toOrder(id, System.currentTimeMillis()) ?: return
+        placing = true
+        viewModelScope.launch {
+            try {
+                backend.placeOrder(order)
+                orderSaved(order, draft)
+                startPayment(order)
+            } catch (e: UserMessage) {
+                notice = e.message
+            } finally {
+                placing = false
+            }
+        }
+    }
+
+    private fun orderSaved(order: Order, draft: Draft) {
         // The first order fills an empty profile, so nothing has to be typed next time.
         val profile = profile.value
         if (profile != null && profile.name.isEmpty()) backend.saveName(order.name, ::saveFailed)
+        if (profile != null && profile.email.isEmpty()) backend.saveEmail(order.email, ::saveFailed)
         if (profile != null && profile.addresses.isEmpty() && draft.courier) {
             backend.saveAddresses(listOf(draft.address), ::saveFailed)
         }
-        saved[LAST_ORDER] = order.id
         uploads.map { it.id }.forEach(::cancelUpload)
         setDraft(null)
-        setStack(listOf(Route.HOME, Route.READY))
-        return order
+        // Without a payment the customer stays on the page of the order, and can pay there later.
+        setStack(listOf(Route.HOME, Route.ORDERS, Route.order(order.id)))
     }
 
-    /** An order from the loaded list, or null. */
-    fun order(id: String): Order? = (orders.value as? OrdersState.Loaded)?.orders?.find { it.id == id }
+    /** For an order that was saved before, but not paid. */
+    fun pay(order: Order, method: PayMethod) {
+        if (placing || confirming || order.status != OrderStatus.UNPAID) return
+        placing = true
+        viewModelScope.launch {
+            try {
+                if (method != order.payMethod) backend.changePayment(order, method)
+                startPayment(order.copy(payMethod = method, payNow = method.payNow(order.quote.total)))
+            } catch (e: UserMessage) {
+                notice = e.message
+            } finally {
+                placing = false
+            }
+        }
+    }
+
+    private fun startPayment(order: Order) {
+        placedOrder = order
+        toPay = order
+    }
+
+    fun paymentOpened() {
+        // Kept on the phone, because the app can be closed while the payment page is open.
+        toPay?.let { payments.edit().putString(PAYING, it.id).commit() }
+        toPay = null
+    }
+
+    /** The order whose payment page was open. It has a result only once. */
+    private fun takePaying(): String? = payments.getString(PAYING, null)?.also { payments.edit().remove(PAYING).commit() }
+
+    /** The app is in front again. Without a result by now, nobody knows how the payment ended. */
+    fun backFromPayment() {
+        if (payments.getString(PAYING, null) == null) return
+        viewModelScope.launch {
+            delay(RESULT_WAIT_MS) // The result comes at about the same moment.
+            if (user.value != null) notPaid(PaymentResult.CHECKING)
+        }
+    }
+
+    fun notPaid(result: PaymentResult) {
+        showResult(takePaying() ?: return, result)
+    }
+
+    private fun showResult(id: String, result: PaymentResult, paymentId: String = "") {
+        setMayBePaid(id, result.mayBePaid)
+        saved[RESULT_ORDER] = id
+        saved[RESULT] = result
+        saved[RESULT_PAYMENT] = paymentId
+        val page = if (result.failed) Route.PAYMENT_FAILED else Route.PAYMENT_PENDING
+        setStack(listOf(Route.HOME, Route.ORDERS, Route.order(id), page))
+    }
+
+    private fun setMayBePaid(id: String, yes: Boolean) {
+        mayBePaid = if (yes) mayBePaid + id else mayBePaid - id
+        payments.edit().putStringSet(MAY_BE_PAID, mayBePaid).apply()
+    }
+
+    /** The order on the failed or pending page turned out to be paid. */
+    fun paymentSettled(order: Order) {
+        setMayBePaid(order.id, false)
+        placedOrder = order
+        saved[LAST_ORDER] = order.id
+        setStack(listOf(Route.HOME, Route.READY))
+    }
+
+    fun paid(paymentId: String) {
+        val id = takePaying() ?: return
+        confirming = true
+        viewModelScope.launch {
+            try {
+                coroutineScope {
+                    // Long enough to see the animation once.
+                    launch { delay(PLACING_MS) }
+                    backend.savePayment(id, paymentId)
+                }
+                placedOrder = placedOrder?.takeIf { it.id == id }?.copy(status = OrderStatus.PLACED, paymentId = paymentId)
+                setMayBePaid(id, false)
+                saved[LAST_ORDER] = id
+                setStack(listOf(Route.HOME, Route.READY))
+            } catch (e: UserMessage) {
+                Log.w(TAG, "Payment not saved yet", e)
+                showResult(id, PaymentResult.SAVING, paymentId)
+                confirming = false
+                finishSaving(id)
+            } finally {
+                confirming = false
+            }
+        }
+    }
+
+    /** Opens the thank-you page as soon as the payment was sent, if the customer is still waiting for it. */
+    private suspend fun finishSaving(id: String) {
+        backend.waitUntilSent()
+        // When the server refuses the payment, the order goes back to unpaid and the page stays.
+        delay(RESULT_WAIT_MS)
+        val order = (orders.value as? OrdersState.Loaded)?.orders?.find { it.id == id } ?: return
+        if (order.status == OrderStatus.UNPAID) return
+        setMayBePaid(id, false)
+        if (stack.value.last() == Route.PAYMENT_PENDING && resultOrder.value == id) paymentSettled(order)
+    }
 
     // ---- profile
 
@@ -322,9 +505,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Goes on to where the customer was before logging in. */
     fun welcomeDone() = setStack(stack.value - Route.WELCOME)
 
-    fun saveDetails(activity: Activity, name: String, phone: String) {
+    fun saveDetails(activity: Activity, name: String, email: String, phone: String) {
         val user = user.value ?: return
         if (name != profile.value?.name) backend.saveName(name, ::saveFailed)
+        if (email != profile.value?.email) backend.saveEmail(email, ::saveFailed)
         if (phone == user.phone) back() else requestCode(activity, phone, CodePurpose.CHANGE_PHONE)
     }
 
@@ -351,6 +535,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         dropDesigns()
         setDraft(null)
         backend.logOut()
+        Payment.forgetCustomer(getApplication())
         setStack(listOf(Route.HOME))
     }
 
@@ -449,6 +634,14 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         const val CODE_PURPOSE = "codePurpose"
         const val CODE_ID = "codeId"
         const val LAST_ORDER = "lastOrder"
+        const val PLACING_MS = 2000L
+        const val PAYING = "paying"
+        const val MAY_BE_PAID = "mayBePaid"
+        const val RESULT = "paymentResult"
+        const val RESULT_ORDER = "paymentResultOrder"
+        const val RESULT_PAYMENT = "paymentResultNumber"
+        const val RESULT_WAIT_MS = 1500L
+        const val ORDER_ID = "orderId"
     }
 }
 

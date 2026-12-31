@@ -14,8 +14,6 @@ object WhatsApp {
     private fun installed(context: Context) =
         PACKAGES.firstOrNull { context.packageManager.getLaunchIntentForPackage(it) != null }
 
-    fun isInstalled(context: Context) = installed(context) != null
-
     /** Opens the chat with the shop, with [text] already typed. */
     fun send(context: Context, text: String) {
         val app = installed(context) ?: return get(context)

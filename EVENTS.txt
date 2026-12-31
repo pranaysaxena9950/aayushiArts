@@ -16,7 +16,10 @@ aayushiarts_page_profile
 aayushiarts_page_options
 aayushiarts_page_details
 aayushiarts_page_review
+aayushiarts_page_placing_order
 aayushiarts_page_ready
+aayushiarts_page_payment_failed
+aayushiarts_page_payment_pending
 aayushiarts_page_login
 aayushiarts_page_code
 aayushiarts_page_welcome
@@ -67,16 +70,20 @@ aayushiarts_click_saved_address
 aayushiarts_click_review_order
 aayushiarts_click_change_options
 aayushiarts_click_change_details
+aayushiarts_click_pay_method
 aayushiarts_click_place_order
-aayushiarts_click_open_whatsapp
-aayushiarts_click_get_whatsapp
 
 
 My orders
 aayushiarts_click_my_orders
 aayushiarts_click_order
-aayushiarts_click_send_order_again
+aayushiarts_click_see_order
+aayushiarts_click_pay_now
+aayushiarts_click_pay_later
 aayushiarts_click_order_again
+aayushiarts_click_cancel_order
+aayushiarts_click_confirm_cancel_order
+aayushiarts_click_keep_order
 
 
 Logging in

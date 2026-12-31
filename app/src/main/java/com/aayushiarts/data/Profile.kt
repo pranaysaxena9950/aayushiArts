@@ -13,7 +13,28 @@ data class Address(
     val oneLine get() = "$line, $city, $state $pin"
 }
 
-data class Profile(val name: String = "", val addresses: List<Address> = emptyList()) {
+/** The words are stored in the database as they are here. */
+enum class AccountStatus {
+    /** Logged in for the first time, name not known yet. */
+    CREATED,
+    ACTIVE,
+
+    /** Deleted by the customer or closed by the shop. The app logs out. */
+    DELETED;
+
+    companion object {
+        fun of(text: String?) = entries.firstOrNull { it.name == text?.trim()?.uppercase() } ?: ACTIVE
+    }
+}
+
+data class Profile(
+    /** The customer number, from 2027001. 0 when it is not known. */
+    val id: Long = 0,
+    val name: String = "",
+    val email: String = "",
+    val addresses: List<Address> = emptyList(),
+    val status: AccountStatus = AccountStatus.CREATED,
+) {
     companion object {
         const val MAX_ADDRESSES = 10
     }
@@ -34,5 +55,8 @@ object Validation {
     }
 
     fun phone(value: String) = Regex("[6-9]\\d{9}").matches(value)
+    /** The same check is in firestore.rules. */
+    fun email(value: String) =
+        value.length <= 100 && Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+").matches(value)
     fun pinCode(value: String) = Regex("[1-9]\\d{5}").matches(value)
 }
